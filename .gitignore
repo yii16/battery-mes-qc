@@ -1,0 +1,24 @@
+# 忽略环境变量与密码文件
+.env
+.env.local
+
+# 忽略Python编译缓存
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.venv/
+
+# 忽略前端依赖
+node_modules/
+dist/
+
+# 忽略大文件或数据库备份
+*.dmp
+*.csv
+*.log
+
+# 忽略IDE配置文件
+.vscode/
+.idea/
+*.swp

@@ -2,6 +2,8 @@
 -- 需要具备 CREATE ROLE / GRANT 权限的数据库管理员执行。
 -- 不在脚本中设置任何真实密码；应用登录用户由管理员另行创建并安全分发凭据。
 
+-- 由于云端实例安全策略，普通账号无CREATE ROLE权限，权限模型将通过 sys_role 应用层 RBAC 演示，或本地 Lite 验证。
+
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='mes_app_rw') THEN

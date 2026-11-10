@@ -50,3 +50,19 @@ SELECT COUNT(*) AS orphan_curve_ref
 FROM mes_process_curve_ref r
 LEFT JOIN mes_channel_bind_log b ON b.bind_id=r.bind_id
 WHERE b.bind_id IS NULL;
+
+-- 13张表全量清单
+SELECT 'base_cell_model' t, COUNT(*) FROM base_cell_model
+UNION ALL SELECT 'equ_formation_cabinet', COUNT(*) FROM equ_formation_cabinet
+UNION ALL SELECT 'equ_cabinet_channel',   COUNT(*) FROM equ_cabinet_channel
+UNION ALL SELECT 'mes_production_batch',  COUNT(*) FROM mes_production_batch
+UNION ALL SELECT 'mes_production_order',  COUNT(*) FROM mes_production_order
+UNION ALL SELECT 'mes_cell_instance',     COUNT(*) FROM mes_cell_instance
+UNION ALL SELECT 'mes_channel_bind_log',  COUNT(*) FROM mes_channel_bind_log
+UNION ALL SELECT 'mes_process_curve_ref', COUNT(*) FROM mes_process_curve_ref
+UNION ALL SELECT 'qms_sorting_rule',      COUNT(*) FROM qms_sorting_rule
+UNION ALL SELECT 'qms_inspection_result', COUNT(*) FROM qms_inspection_result
+UNION ALL SELECT 'sys_role',              COUNT(*) FROM sys_role
+UNION ALL SELECT 'sys_user',              COUNT(*) FROM sys_user
+UNION ALL SELECT 'sys_audit_log',         COUNT(*) FROM sys_audit_log
+ORDER BY 1;

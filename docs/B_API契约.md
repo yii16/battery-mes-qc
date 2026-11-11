@@ -266,3 +266,88 @@ $env:PYTHONPATH = "$PWD\backend"
 - 抽稀后仍保留首尾点，`downsampled=true` 时页面需提示“已抽稀”；
 - `points` 直接映射 ECharts：x = `elapsed_s`，y = `voltage_v / current_a / temperature_c`；
 - 档位、合格率、批次统计等正式结果来自 A 的视图/接口，MongoDB 不提供正式判定。
+
+## 9. 曲线数据生成、导入与校验（第三阶段）
+
+边界：曲线生成必须使用 A 导出的 `cell_code / batch_no / bind_id`，
+B 不自行编造身份，也不向 Vastbase 写入任何数据。没有身份文件时，
+生成器不会向业务库写入曲线。
+
+### 9.1 身份文件契约
+
+一个绑定对应一条记录；同一电芯复测会产生新的 `bind_id`：
+
+```json
+[
+  {
+    "cell_code": "FC-BATCH-001-000001",
+    "batch_no": "BATCH-001",
+    "bind_id": 10001,
+    "process_type": "FORMATION",
+    "model_id": "MODEL-LFP-280A",
+    "equipment_code": "CABINET-01",
+    "operator": null
+  }
+]
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `cell_code` | 是 | 与 Vastbase 完全一致 |
+| `batch_no` | 是 | 生产批次号 |
+| `bind_id` | 是 | `mes_channel_bind_log.bind_id`，正整数 |
+| `process_type` | 是 | `FORMATION` / `GRADING` |
+| `model_id` | 是* | 用于选择启用模板；缺失时可用 `--model-id` 兜底 |
+| `equipment_code` | 否 | 写入曲线元数据，≤32 字符 |
+| `operator` | 否 | 写入曲线元数据，≤32 字符 |
+
+支持 CSV / JSON / JSONL / 标准输入（`--identities -`）。重复的
+`(cell_code, process_type, bind_id)` 会自动去重；同键但批次/型号不一致会报错。
+
+### 9.2 生成命令
+
+```powershell
+$env:PYTHONPATH = "$PWD\backend"
+
+# dry-run：校验身份、读取启用模板、统计并预览，不写库
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.json --limit 20
+
+# 实际写入（幂等；已存在的业务键跳过）
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.csv --apply
+
+# JSON 输出 / 指定种子
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.jsonl --json
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.json --seed 42 --apply
+```
+
+生成规则：
+
+- 每个 `(model_id, process_type)` 取当前启用模板，按 `step_no` 顺序生成；
+- 采样间隔优先用模板工步的 `sampling_interval_ms`，未配置时用模板级值；
+- 单文档最多 20000 点，超出时自动增大采样间隔；
+- 电压/温度在各工步上下限内，电流方向与 `mode` 一致，采样时间非递减；
+- 随机种子固定时，重复执行生成完全相同的采样点；
+- 默认最多 2000 个文档、200 万采样点；超出需 `--limit` 或显式放宽上限。
+
+输出包含：身份读取/去重/截断统计、使用的模板版本、已存在跳过数、
+待生成文档数、预计采样点、按工序分布，以及 dry-run 预览。
+
+### 9.3 导入与校验
+
+```powershell
+# 导入外部曲线 JSON/JSONL（默认 dry-run，--apply 才写入）
+.\.venv\Scripts\python.exe scripts\import_curves.py --input curves.jsonl
+.\.venv\Scripts\python.exe scripts\import_curves.py --input curves.jsonl --apply
+
+# 只读校验集合（Schema、point_count/duration_s、业务键重复）
+.\.venv\Scripts\python.exe scripts\validate_curves.py --batch-no BATCH-001 --limit 5000
+```
+
+`import_curves.py` 默认遇到非法文档时整体不写；`--skip-invalid` 可只导入合法部分；
+`--overwrite` 才会覆盖同业务键的采样点。`validate_curves.py` 不访问 Vastbase，
+双库一致性仍使用 `/api/curve-refs/integrity/{cell_code}`。
+
+### 9.4 当前阻塞
+
+真实造数需要 A 提供身份导出。当前只有测试夹具（`battery_mes_unittest`）验证了
+生成/写入/幂等链路，尚未向 `battery_mes` 写入任何曲线。

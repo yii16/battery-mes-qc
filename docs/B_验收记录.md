@@ -58,7 +58,7 @@ $env:PYTHONPATH = "$PWD\backend"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -v
 ```
 
-结果：**Ran 43 tests, OK**（测试库 `battery_mes_unittest`，结束后自动删除，不污染 `battery_mes`）。
+结果：**Ran 59 tests, OK**（2026-11-11 使用本地 MongoDB 7.0.45；此前 43 项为 Atlas 记录）。测试库 `battery_mes_unittest` 结束后自动删除，不污染 `battery_mes`。
 
 覆盖内容：
 
@@ -115,7 +115,14 @@ backend/app/routers/curves.py        曲线接口
 backend/app/routers/templates.py     模板接口
 backend/app/routers/curve_refs.py    双库联动接口
 backend/app/main.py                  路由注册、生命周期、异常处理
-backend/tests/*                      43 项测试（含模板生成器 12 项）
+backend/tests/*                      59 项测试（含生成器/曲线各 12、6 项）
+scripts/curve_data.py                身份解析、曲线模拟、文件解析、文档校验
+scripts/generate_curves.py           曲线生成器（身份驱动，dry-run/apply）
+scripts/import_curves.py             曲线文件幂等导入
+scripts/validate_curves.py           曲线集合只读校验
+backend/tests/fixtures.py            模板/身份测试夹具
+backend/tests/test_curve_data.py     曲线纯函数 + 导入 CLI 测试（10 项）
+backend/tests/test_generate_curves.py 曲线 MongoDB 集成测试（6 项）
 scripts/init_mongodb.py              索引初始化（改用统一索引定义）
 scripts/generate_templates.py         工艺模板模拟数据生成器（dry-run/apply）
 scripts/__init__.py                   脚本包标识（便于 unittest 导入生成器）
@@ -134,8 +141,8 @@ docs/B_API契约.md                    对 A/C 的接口与字段契约
 | 双库一致性校验实测 | 等待 A | 接口已实现，缺测试数据 |
 | 电芯/工单/质检/Dashboard API | 等待 A 的表与数据字典 | 先冻结 JSON 契约再开发 |
 | 工艺模板模拟数据 | 已完成 | `scripts/generate_templates.py`，已写入 6 个文档 |
-| 曲线模拟数据（第三阶段后半） | 等待 A | 需要 A 提供 `cell_code/batch_no/bind_id` 导出或查询接口，避免造出孤儿曲线 |
-| 曲线批量导入/校验脚本 | 未开始 | 等 A 的电芯与绑定数据就绪后实现 `generate_curves.py`、`import_curves.py` |
+| 曲线生成/导入/校验脚本 | 已完成 | `generate_curves.py`、`import_curves.py`、`validate_curves.py`，已在本地 Mongo 验证 |
+| 曲线真实造数 | 等待 A | 需要 `cell_code/batch_no/bind_id` 导出；B 不自行编造身份 |
 | AI 质量简报 | 未开始 | 按 P0/P1 顺序，核心业务完成后再做 |
 
 ## 7. 第三阶段：工艺模板模拟数据生成（2026-11-10）
@@ -234,3 +241,77 @@ OK
 ```
 
 原有 31 项曲线/模板/API 测试全部通过，未修改曲线业务逻辑。
+
+## 8. 第三阶段后半：曲线生成/导入/校验（2026-11-11）
+
+### 8.1 本轮新增
+
+```
+scripts/curve_data.py          身份文件解析、曲线模拟、曲线文件解析、文档校验
+scripts/generate_curves.py     身份驱动生成器（默认 dry-run，--apply 写入）
+scripts/import_curves.py       外部曲线 JSON/JSONL 幂等导入
+scripts/validate_curves.py     集合只读校验（Schema、计数、业务键重复）
+backend/tests/fixtures.py      模板与身份夹具
+backend/tests/test_curve_data.py       10 项纯函数/CLI 测试
+backend/tests/test_generate_curves.py  6 项 MongoDB 集成测试
+```
+
+边界：不访问 Vastbase；不自行编造 `cell_code/bind_id`；没有身份文件不写业务库；
+不清空、不删除已有曲线。
+
+### 8.2 编译检查
+
+```powershell
+.\.venv\Scripts\python.exe -m compileall -q backend/app backend/tests scripts
+# compileall OK
+```
+
+### 8.3 纯函数测试（不依赖 MongoDB）
+
+```
+Ran 10 tests in 1.007s
+OK
+```
+
+覆盖：JSONL/CSV 身份解析、去重、缺字段/非法 `process_type`/非法 `bind_id`、
+同键不同批次冲突、按模板工步生成、采样点上下限、时间非递减、电流方向、
+种子可复现、点数上限、文件校验、`point_count` 损坏检测、导入 CLI dry-run 与退出码。
+
+### 8.4 本地 MongoDB 集成验证
+
+Atlas 当前仍存在 TLS 握手失败（`TLSV1_ALERT_INTERNAL_ERROR`，网络问题），
+因此用 Docker 启动本地 `mongo:7`（7.0.45，端口 27018）执行集成测试与 CLI 演示，
+测试结束已停止容器并删除临时库。
+
+```
+MONGODB_URI=mongodb://127.0.0.1:27018   python -m unittest discover -s backend/tests -t backend
+
+Ran 59 tests in 4.639s
+OK
+```
+
+CLI 端到端（临时库 `battery_mes_cli_demo`，已删除）：
+
+```
+模板 apply：create=6
+曲线 dry-run：identities=2, docs_to_create=18, estimated_points=23823
+曲线 apply：created=18, invalid=0
+重复 apply：existing_docs_skipped=18, docs_to_create=0, created=0
+validate：checked=18, invalid=0, duplicates=0
+```
+
+### 8.5 业务库写入情况
+
+本轮**没有向 `battery_mes` 写入任何曲线**；Atlas 上的模板仍是上一阶段的 6 个。
+真实造数等待 A 提供身份导出后执行：
+
+```powershell
+$env:PYTHONPATH = "$PWD\backend"
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.csv --apply
+```
+
+### 8.6 下一阶段等待 A
+
+- `cell_code / batch_no / bind_id / process_type / model_id` 导出（CSV/JSON/JSONL）；
+- 同一电芯化成/分容的 `bind_id` 与复测规则；
+- Vastbase 连接信息，用于曲线引用登记与双库一致性校验。

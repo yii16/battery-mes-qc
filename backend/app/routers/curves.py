@@ -1,0 +1,156 @@
+"""曲线数据 API。
+
+统一返回信封：{"code": 200, "msg": "success", "data": ...}
+分页数据位于 data.items，服务端分页，单页最多 200 条。
+"""
+
+from typing import Literal, Optional
+
+from fastapi import APIRouter, Query, Response
+
+from app.core.responses import success
+from app.schemas.curve import (
+    CurveBatchCreate,
+    CurveCreate,
+    CurveUpdate
+)
+from app.services.curve_ref_service import curve_ref_service
+from app.services.curve_service import CurveService
+
+router = APIRouter(prefix="/api", tags=["曲线数据"])
+
+
+@router.post("/curves", status_code=201)
+def create_curve(payload: CurveCreate, response: Response):
+    """新增曲线；同一业务键重复提交时返回已有文档（幂等）。"""
+
+    result = CurveService.create_curve(payload.model_dump())
+    if not result.get("created"):
+        response.status_code = 200
+    return success(result, msg=result.pop("message", "success"))
+
+
+@router.post("/curves/batch")
+def create_curves_batch(payload: CurveBatchCreate):
+    """批量幂等写入（造数/导入脚本使用），单次最多 500 条。"""
+
+    curves = [curve.model_dump() for curve in payload.curves]
+    result = CurveService.bulk_upsert(curves, overwrite=payload.overwrite)
+    return success(result)
+
+
+@router.get("/curves/stats")
+def curve_stats(
+    batch_no: str = Query(..., min_length=1, max_length=64),
+    process_type: Optional[Literal["FORMATION", "GRADING"]] = Query(default=None)
+):
+    """批次曲线统计（MongoDB Aggregation）。"""
+
+    return success({
+        "batch_no": batch_no,
+        "process_type": process_type,
+        "stats": CurveService.stats_by_batch(batch_no, process_type)
+    })
+
+
+@router.get("/curves")
+def list_curves(
+    cell_code: Optional[str] = Query(default=None, max_length=64),
+    batch_no: Optional[str] = Query(default=None, max_length=64),
+    process_type: Optional[Literal["FORMATION", "GRADING"]] = Query(default=None),
+    step_no: Optional[int] = Query(default=None, ge=1),
+    bind_id: Optional[int] = Query(default=None, ge=1),
+    step_status: Optional[Literal["PENDING", "RUNNING", "COMPLETED", "ABORTED"]] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200)
+):
+    """分页查询曲线概要（不含 points）。"""
+
+    data = CurveService.list_curves(
+        cell_code=cell_code,
+        batch_no=batch_no,
+        process_type=process_type,
+        step_no=step_no,
+        bind_id=bind_id,
+        step_status=step_status,
+        include_archived=include_archived,
+        page=page,
+        page_size=page_size
+    )
+    return success(data)
+
+
+@router.get("/cells/{cell_code}/curves")
+def list_cell_curves(
+    cell_code: str,
+    process_type: Optional[Literal["FORMATION", "GRADING"]] = Query(default=None),
+    include_archived: bool = Query(default=False),
+    include_analysis: bool = Query(default=False)
+):
+    """按电芯查询全部工步概要，供追溯页/曲线选择使用。"""
+
+    data = CurveService.list_cell_curves(
+        cell_code=cell_code,
+        process_type=process_type,
+        include_archived=include_archived,
+        include_analysis=include_analysis
+    )
+    return success(data)
+
+
+@router.get("/curves/{doc_id}")
+def get_curve(
+    doc_id: str,
+    max_points: int = Query(
+        default=2000, ge=0, le=20000,
+        description="最多返回的采样点数；0 表示不抽稀"
+    ),
+    include_analysis: bool = Query(default=False)
+):
+    """查询曲线详情（默认按 max_points 抽稀，便于前端绘图）。"""
+
+    document = CurveService.get_by_id(
+        doc_id, include_points=True, max_points=max_points
+    )
+    if include_analysis:
+        document["analysis"] = CurveService.analyze(doc_id)["analysis"]
+    return success(document)
+
+
+@router.get("/curves/{doc_id}/analysis")
+def analyze_curve(doc_id: str):
+    """MongoDB 聚合分析：极值、均值、梯形积分电量。"""
+
+    return success(CurveService.analyze(doc_id))
+
+
+@router.patch("/curves/{doc_id}")
+def update_curve(doc_id: str, payload: CurveUpdate):
+    """修改工步状态或测试元数据。"""
+
+    result = CurveService.update_curve(
+        doc_id, payload.model_dump(exclude_unset=True)
+    )
+    return success(result, msg=result.pop("message", "success"))
+
+
+@router.post("/curves/{doc_id}/archive")
+def archive_curve(
+    doc_id: str,
+    reason: Optional[str] = Query(default=None, max_length=200)
+):
+    """归档曲线（软删除）。"""
+
+    result = CurveService.archive_curve(doc_id, reason=reason)
+    return success(result, msg=result.pop("message", "success"))
+
+
+@router.delete("/curves/{doc_id}")
+def delete_curve(doc_id: str):
+    """物理删除；被引用或无法核验引用时拒绝（请改用归档）。"""
+
+    meta = CurveService.get_meta(doc_id)
+    curve_ref_service.assert_deletable(meta)
+    result = CurveService.delete_curve(doc_id)
+    return success(result, msg=result.pop("message", "success"))

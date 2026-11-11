@@ -25,9 +25,61 @@
 9. `09_performance.sql`：索引性能验证 (待开发)
 
 ### 3.2 后端启动
-（TODO：待补充 pip install 和 uvicorn 启动命令）
 
-### 3.3 前端启动
+```powershell
+cd D:\Adatabase\battery-mes-qc
+# 首次安装依赖
+.\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
+
+# 配置环境变量副本，填写 MongoDB Atlas 连接串
+Copy-Item backend\.env.example backend\.env
+
+# 初始化 / 同步 MongoDB 索引（幂等）
+$env:PYTHONPATH = "$PWD\backend"
+.\.venv\Scripts\python.exe scripts\init_mongodb.py
+
+# 启动服务
+$env:PYTHONPATH = "$PWD\backend"
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+- Swagger：<http://127.0.0.1:8000/docs>
+- 健康检查：<http://127.0.0.1:8000/api/health>
+- 曲线/模板/双库联动字段契约：`docs/B_API契约.md`
+- B 阶段验收记录：`docs/B_验收记录.md`
+
+后端测试（标准库 unittest，不需要 pytest）：
+
+```powershell
+$env:PYTHONPATH = "$PWD\backend"
+.\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -v
+```
+
+`.env`、`.venv`、缓存和大型数据文件不得提交仓库。
+
+### 3.3 模拟数据生成（工艺模板）
+
+只写 MongoDB `process_templates`，不访问 Vastbase。默认 dry-run，`--apply` 才写入；
+重复执行按内容判断，不会重复创建或覆盖历史版本。
+
+```powershell
+$env:PYTHONPATH = "$PWD\backend"
+
+# 只读预览
+.\.venv\Scripts\python.exe scripts\generate_templates.py
+
+# 实际写入（MODEL-LFP-280A，FORMATION/GRADING 各 3 个版本）
+.\.venv\Scripts\python.exe scripts\generate_templates.py --apply
+
+# 机器可读 / 更换随机种子
+.\.venv\Scripts\python.exe scripts\generate_templates.py --json
+.\.venv\Scripts\python.exe scripts\generate_templates.py --seed 42 --apply
+```
+
+生成的参数均为课程演示模拟值，不是真实厂家工艺标准。
+详见 `docs/B_API契约.md` 第 5.1 节。
+
+### 3.4 前端启动
 （TODO：待补充 npm install 和 npm run dev 启动命令）
 
 ## 4. 目录结构说明
@@ -40,8 +92,8 @@ battery-mes-qc/
 ├── frontend/               # 前端 Vue3 代码
 ├── data-gen/               # Python 造数脚本与配置文件
 ├── docs/                   # 项目相关文档
-│   ├── 01_接口契约.md
-│   ├── 02_数据字典.md
+│   ├── B_API契约.md        # 后端接口、字段与模板生成契约
+│   ├── B_验收记录.md       # B 阶段测试与验收证据
 │   ├── 03_数据库设计说明.md
 |   ├── 04_测试用例与记录.md
 |   ├── 05_性能对比记录.md

@@ -1,0 +1,98 @@
+import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import settings
+from app.core.responses import register_exception_handlers, success
+from app.db.mongodb import mongodb
+from app.db.vastbase import vastbase
+from app.routers import curve_refs, curves, health, templates
+
+logging.basicConfig(
+    level=logging.DEBUG if settings.DEBUG else logging.INFO,
+    format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+)
+# pymongo 的 DEBUG 日志会打印完整命令（含数据），默认降到 WARNING
+logging.getLogger("pymongo").setLevel(logging.WARNING)
+logging.getLogger("asyncio").setLevel(logging.WARNING)
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """应用生命周期管理。
+
+    MongoDB 连接失败不阻止启动：健康检查会报告 degraded，
+    便于在数据库暂时不可用时仍能查看 Swagger 与错误信息。
+    """
+
+    print("================================")
+    print("电池化成分容与分选质检系统启动")
+    print("================================")
+
+    try:
+        mongodb.connect()
+        mongo_status = mongodb.check_connection()
+        logger.info("MongoDB 状态: %s", mongo_status.get("status"))
+    except Exception as exc:  # pragma: no cover - 启动容错
+        logger.warning("MongoDB 启动连接失败: %s", exc)
+
+    if vastbase.is_configured():
+        logger.info("Vastbase 已配置: %s", vastbase.check_connection())
+    else:
+        logger.warning(
+            "Vastbase 未配置（%s），双库联动接口将返回 503",
+            ", ".join(vastbase.missing_settings())
+        )
+
+    yield
+
+    mongodb.close()
+    vastbase.close()
+
+    print("系统已关闭")
+
+
+app = FastAPI(
+    title=settings.APP_NAME,
+    description="新能源动力电池电芯化成分容与分选质检系统后端 API",
+    version=settings.APP_VERSION,
+    lifespan=lifespan
+)
+
+register_exception_handlers(app)
+
+
+# 跨域配置，方便 Vue3 前端联调
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+
+# 注册路由
+app.include_router(health.router)
+app.include_router(curves.router)
+app.include_router(templates.router)
+app.include_router(curve_refs.router)
+
+
+@app.get("/")
+def root():
+    return success({
+        "system": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "message": "后端服务运行正常",
+        "docs": "/docs",
+        "health": "/api/health"
+    })

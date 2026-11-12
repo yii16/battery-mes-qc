@@ -115,6 +115,10 @@ $env:PYTHONPATH = "$PWD\backend"
 
 - 首次写入：HTTP 201，`data.created = true`；
 - 重复提交：HTTP 200，`data.created = false`、`data.duplicate = true`，返回已有 `id`；
+- MongoDB 保存后自动登记 `mes_process_curve_ref`，结果在 `data.reference_registration`：
+  - `status = registered`：关系库登记成功；
+  - `status = queued`：Vastbase 未配置或登记失败，任务已写入 outbox，等待补偿；
+- **重复提交同样会尝试登记**，用于补齐历史漏登记的曲线；
 - `units` 可省略，默认且只允许 `V/A/C/s`；
 - 单文档最多 100000 个采样点（`CURVE_MAX_POINTS`），超过请拆分工步；
 - 时间戳必须非递减；
@@ -130,6 +134,9 @@ $env:PYTHONPATH = "$PWD\backend"
 
 `overwrite=false`：已存在则跳过；`true`：用本次数据覆盖 `points` 与元数据。
 单次最多 500 条，用于造数脚本，重复执行不会产生重复曲线。
+
+注意：批量接口目前**不自动登记引用**；批量导入后需调用
+`POST /api/curve-refs`（或后续补的批量登记）来登记 outbox/引用。
 
 ### 4.3 查询
 

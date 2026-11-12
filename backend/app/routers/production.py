@@ -4,7 +4,7 @@
 非法流转、绑定冲突等由数据库触发器/部分唯一索引兜底，本层翻译为业务错误码。
 """
 
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, Header, Query
 
@@ -22,6 +22,19 @@ router = APIRouter(prefix="/api", tags=["生产流程与质检"])
 # ---------------------------------------------------------------------------
 # 工单
 # ---------------------------------------------------------------------------
+@router.get("/orders")
+def list_orders(
+    batch_no: Optional[str] = Query(default=None, max_length=64),
+    order_status: Optional[Literal["CREATED", "RELEASED", "PROD", "DONE"]] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200)
+):
+    """工单分页查询；completed_quantity 按 SORTED 电芯数派生。"""
+    return success(ProductionService.list_orders(
+        page, page_size, batch_no, order_status
+    ))
+
+
 @router.post("/orders", status_code=201)
 def create_order(payload: OrderCreate,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
@@ -70,6 +83,21 @@ def complete_bind(bind_id: int,
 # ---------------------------------------------------------------------------
 # 质检
 # ---------------------------------------------------------------------------
+@router.get("/inspections")
+def list_inspections(
+    batch_no: Optional[str] = Query(default=None, max_length=64),
+    cell_code: Optional[str] = Query(default=None, max_length=64),
+    allocated_grade: Optional[Literal["A", "B", "C", "REJECT", "PENDING"]] = Query(default=None),
+    is_final: Optional[bool] = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200)
+):
+    """分选/检测明细分页查询。"""
+    return success(ProductionService.list_inspections(
+        page, page_size, batch_no, cell_code, allocated_grade, is_final
+    ))
+
+
 @router.post("/inspections", status_code=201)
 def add_inspection(payload: InspectionCreate,
                    x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):

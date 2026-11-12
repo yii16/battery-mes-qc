@@ -42,6 +42,7 @@ class CurveGenerationIntegrationTest(unittest.TestCase):
 
     def setUp(self):
         db = mongodb.get_database()
+        base.assert_safe_database(db.name)
         db[CURVE_COLLECTION].delete_many({})
         db[OUTBOX_COLLECTION].delete_many({})
 

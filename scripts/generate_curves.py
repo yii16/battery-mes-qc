@@ -37,6 +37,7 @@ load_dotenv(BACKEND_DIR / ".env")
 
 from app.db.mongodb import mongodb  # noqa: E402
 from app.schemas.curve import CurveCreate  # noqa: E402
+from app.services.batch_ref_service import BatchReferenceService  # noqa: E402
 from app.services.curve_service import CurveService  # noqa: E402
 from app.services.template_service import TemplateService  # noqa: E402
 from scripts import curve_data  # noqa: E402
@@ -264,9 +265,132 @@ def _doc_key(document: Dict[str, Any]) -> Tuple[str, str, int, int]:
     )
 
 
+def _register_written_documents(
+    chunk: List[Dict[str, Any]],
+    result: Dict[str, Any],
+    summary: Dict[str, Any]
+) -> None:
+    """对 bulk_upsert 成功写入的文档批量登记引用。"""
+
+    documents = []
+    for item in result.get("items", []):
+        index = item.get("index")
+        if item.get("action") not in ("created", "updated", "skipped"):
+            continue
+        if not item.get("mongo_doc_id"):
+            continue
+        if index is None or index >= len(chunk):
+            continue
+        raw = chunk[index]
+        documents.append({
+            "mongo_doc_id": item["mongo_doc_id"],
+            "cell_code": raw.get("cell_code"),
+            "batch_no": raw.get("batch_no"),
+            "bind_id": raw.get("bind_id"),
+            "process_type": raw.get("process_type"),
+            "step_no": raw.get("step_no"),
+            "step_name": raw.get("step_name")
+        })
+
+    if not documents:
+        return
+
+    try:
+        registration = BatchReferenceService().register_documents(documents)
+    except Exception as exc:  # 不因登记异常丢失 MongoDB 已写数据
+        summary["reference_errors"] += len(documents)
+        summary["errors"].append({
+            "batch": "reference_registration",
+            "error": getattr(exc, "msg", str(exc))
+        })
+        return
+
+    summary["registered"] += registration["registered"]
+    summary["queued"] += registration["queued"]
+    summary["reference_errors"] += registration["errors"]
+    for item in registration.get("items", []):
+        if item.get("status") == "error":
+            summary["errors"].append({
+                "batch": "reference_registration",
+                "index": item.get("index"),
+                "mongo_doc_id": item.get("mongo_doc_id"),
+                "error_code": item.get("error_code"),
+                "error": item.get("error")
+            })
+
+
+def _register_existing_documents(
+    plan: Dict[str, Any],
+    summary: Dict[str, Any]
+) -> None:
+    """对计划中已存在（skipped）的文档补登记引用，用于补偿历史漏登记。"""
+
+    keys = list(plan.get("existing_keys") or [])
+    if not keys:
+        return
+
+    collection = CurveService.get_collection()
+    projection = {
+        "_id": 1, "cell_code": 1, "batch_no": 1, "bind_id": 1,
+        "process_type": 1, "step_no": 1, "step_name": 1
+    }
+
+    for start in range(0, len(keys), EXISTING_QUERY_CHUNK):
+        chunk = keys[start:start + EXISTING_QUERY_CHUNK]
+        query = {
+            "$or": [
+                {
+                    "cell_code": key[0],
+                    "process_type": key[1],
+                    "step_no": key[2],
+                    "bind_id": key[3]
+                }
+                for key in chunk
+            ]
+        }
+        documents = []
+        for document in collection.find(query, projection):
+            documents.append({
+                "mongo_doc_id": str(document["_id"]),
+                "cell_code": document.get("cell_code"),
+                "batch_no": document.get("batch_no"),
+                "bind_id": document.get("bind_id"),
+                "process_type": document.get("process_type"),
+                "step_no": document.get("step_no"),
+                "step_name": document.get("step_name")
+            })
+
+        if not documents:
+            continue
+
+        try:
+            registration = BatchReferenceService().register_documents(documents)
+        except Exception as exc:
+            summary["reference_errors"] += len(documents)
+            summary["errors"].append({
+                "batch": "existing_reference_registration",
+                "error": getattr(exc, "msg", str(exc))
+            })
+            continue
+
+        summary["registered"] += registration["registered"]
+        summary["queued"] += registration["queued"]
+        summary["reference_errors"] += registration["errors"]
+        for item in registration.get("items", []):
+            if item.get("status") == "error":
+                summary["errors"].append({
+                    "batch": "existing_reference_registration",
+                    "index": item.get("index"),
+                    "mongo_doc_id": item.get("mongo_doc_id"),
+                    "error_code": item.get("error_code"),
+                    "error": item.get("error")
+                })
+
+
 def _flush_chunk(
     chunk: List[Dict[str, Any]],
-    summary: Dict[str, Any]
+    summary: Dict[str, Any],
+    register_refs: bool
 ) -> None:
     if not chunk:
         return
@@ -277,17 +401,29 @@ def _flush_chunk(
     summary["skipped"] += result["skipped"]
     summary["invalid"] += result["invalid"]
     summary["errors"].extend(result["errors"])
+    if register_refs:
+        _register_written_documents(chunk, result, summary)
     chunk.clear()
 
 
-def apply_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
-    """按计划生成并写入；已存在的业务键跳过，不覆盖。"""
+def apply_plan(
+    plan: Dict[str, Any],
+    register_refs: bool = True
+) -> Dict[str, Any]:
+    """按计划生成并写入；已存在的业务键跳过，不覆盖。
+
+    register_refs=True 时对 created/updated/skipped 的有效文档批量登记引用；
+    invalid/error 不登记；登记异常不删除 MongoDB 文档。
+    """
 
     summary: Dict[str, Any] = {
         "created": 0,
         "updated": 0,
         "skipped": 0,
         "invalid": 0,
+        "registered": 0,
+        "queued": 0,
+        "reference_errors": 0,
         "errors": []
     }
 
@@ -328,10 +464,12 @@ def apply_plan(plan: Dict[str, Any]) -> Dict[str, Any]:
 
             if (len(chunk) >= BATCH_DOC_LIMIT
                     or chunk_points >= BATCH_POINT_LIMIT):
-                _flush_chunk(chunk, summary)
+                _flush_chunk(chunk, summary, register_refs)
                 chunk_points = 0
 
-    _flush_chunk(chunk, summary)
+    _flush_chunk(chunk, summary, register_refs)
+    if register_refs:
+        _register_existing_documents(plan, summary)
     summary["remaining"] = max(
         plan["summary"]["docs_to_create"] - summary["created"]
         - summary["skipped"] - summary["invalid"],
@@ -461,6 +599,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         help="dry-run 时预览的文档数，默认 3"
     )
     parser.add_argument(
+        "--skip-ref-registration", action="store_true",
+        help="只写 MongoDB，不自动登记 Vastbase 引用"
+    )
+    parser.add_argument(
         "--json", action="store_true",
         help="输出机器可读 JSON"
     )
@@ -489,7 +631,9 @@ def main(argv: Optional[List[str]] = None) -> int:
         result = None
         previews: List[Dict[str, Any]] = []
         if args.apply:
-            result = apply_plan(plan)
+            result = apply_plan(
+                plan, register_refs=not args.skip_ref_registration
+            )
         elif args.preview > 0:
             previews = preview_documents(plan, args.preview)
 
@@ -526,11 +670,16 @@ def main(argv: Optional[List[str]] = None) -> int:
 
         if result is not None:
             print("")
-            print("写入结果：created=%d skipped=%d invalid=%d errors=%d"
-                  % (
-                      result["created"], result["skipped"],
-                      result["invalid"], len(result["errors"])
-                  ))
+            print(
+                "写入结果：created=%d skipped=%d invalid=%d "
+                "registered=%d queued=%d reference_errors=%d errors=%d"
+                % (
+                    result["created"], result["skipped"],
+                    result["invalid"], result["registered"],
+                    result["queued"], result["reference_errors"],
+                    len(result["errors"])
+                )
+            )
             for error in result["errors"][:5]:
                 print("  [error] %s" % json.dumps(error, ensure_ascii=False))
         else:

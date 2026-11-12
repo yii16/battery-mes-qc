@@ -171,6 +171,21 @@ class CurveBatchCreate(BaseModel):
         default=False,
         description="false：已存在则跳过；true：用本次数据覆盖已有文档"
     )
+    register_refs: bool = Field(
+        default=True,
+        description="是否在写入后自动登记 Vastbase 引用；默认 true"
+    )
+
+
+class ReferenceBatchRegistrationRequest(BaseModel):
+    """按 MongoDB 文档 ID 批量登记引用。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mongo_doc_ids: list[str] = Field(
+        min_length=1, max_length=MAX_BATCH_CURVES,
+        description="MongoDB ObjectId 字符串列表，最多 500 条"
+    )
 
 
 class ReferenceRegistrationRequest(BaseModel):

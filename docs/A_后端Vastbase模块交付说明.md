@@ -55,24 +55,25 @@ test_04 上架防重占 4009 + 生命周期  test_08 看板与批次 KPI 读取
 - 库基线复核：电芯 100000、检测 100001（含 000001 号复测记录）、
   **mes_process_curve_ref = 18（B 已登记测试曲线引用，双库联动实际在推进）**。
 
-### 2.4 测试发现并已修复的问题（共 5 处）
+### 2.4 测试发现并已修复的问题（共 6 处）
 
 | # | 问题 | 修复 |
 |---|---|---|
 | 1 | create_rule 对可选字段 priority/is_active 硬取键 → KeyError | 改为带默认值取值 |
 | 2 | create_rule 显式传 NULL effective_from 违反 NOT NULL（该列有 DEFAULT） | 改为按需动态拼装列，缺省走库默认值 |
 | 3 | 重复上架返回 4001（状态校验先于占用检查），语义应为 4009 | create_bind 前置"进行中绑定"预查，优先返回 4009（电芯/通道两个维度） |
-| 4 | 检测录入未拦截中间态电芯：fn_apply_sorting 整批推进会撞逐级状态机触发器（FORMATION→SORTED 被拒，整批事务回滚） | add_inspection 前置校验：电芯须处于 GRADING/INSPECTED/SORTED 才可录入，否则 400 并提示 |
+| 4 | 检测录入未拦截中间态电芯：fn_apply_sorting 整批推进会撞逐级状态机触发器（FORMATION→SORTED 被拒，整批事务回滚） | add_inspection 前置校验：电芯须处于 GRADING/INSPECTED/SORTED 才可录入，否则 400 并提示；DB 函数已加固（推进仅作用于 INSPECTED 态电芯，05 脚本同步与 db10 重建） |
 | 5 | 两处测试断言与实现不符（start_time 在 PROD 写入；业务错误码 4000） | 测试断言对齐（实现与 B 的触发器设计一致，未改动触发器） |
+| 6 | **主数据写接口（PUT /api/rules 等 9 处）声明了 X-User-Id 请求头但未透传服务层，app.user_id 不生效，审计 user_id 恒为 NULL**（TC-API-10 联调发现） | base_data_service 全部写方法增加 user_id 参数并经 vastbase.transaction(user_id) 执行；路由层 9/9 透传；HTTP 端到端复验：PUT 带 X-User-Id=USER-001 → 审计行 user_id=USER-001 |
 
 ## 三、遗留问题与后续操作清单（需组内确认后执行）
 
 | # | 事项 | 说明 | 责任 |
 |---|---|---|---|
-| 1 | **fn_apply_sorting 加固**：第二段 UPDATE（推进电芯到 SORTED）建议追加 `AND c.current_step='INSPECTED'`，避免批次内个别中间态电芯令整批分选失败（本次测试 5 号用例曾复现）。涉及 DB 函数重建 + 05 号脚本同步 | **等组内确认** | A 改，B 知会 |
+| 1 | **fn_apply_sorting 加固**：第二段 UPDATE 追加 `AND c.current_step='INSPECTED'`（05 号脚本同步 + db10 函数重建）。验证：含中间态电芯的批次整批分选 100001 行成功、中间态电芯保持原状、其检测仍正常定档；全套回归 8/8 | ✅ 已实施并验证（2026-11-12） | A 改，B 知会 |
 | 2 | Mongo 可达性三选一（热点 / 本地 Docker / 暂缓），选型后跑 B 全量 60 项测试 + 双库完整性 | **等例会定** | B 主责 |
-| 3 | TC-DB-13~17 截图销项：状态机非法流转、审计触发器、事务双会话、备份恢复闭环（环境已通，随时可做） | 待执行 | A |
-| 4 | README「后端启动」段补全（当前 TODO：conda/pip/uvicorn 三步） | 待确认后补 | A |
+| 3 | TC-DB-17 备份恢复闭环（.dmp）截图；TC-DB-16 剩余两个场景截图（原子性回滚对比、"A 回滚 B 被拒"结局二）；TC-DB-18 整批归档——**操作步骤已写入指导书附录D（B1~B4），照做即可** | 部分完成：TC-DB-13/14/15 已销项（截图 12~16） | A |
+| 4 | README「后端启动」段补全 | ✅ 已实施（新增 §3.2.1 Vastbase 侧 conda 启动与连接校验；保留 B 的 .venv 方式） | A |
 | 5 | git 提交与 PR：dev-zhengxinyi → main，建议拆两个 commit（feat(backend) / docs）；requirements.txt 编码修复一并提交并知会 B | 等确认提交信息 | A |
 | 6 | AI 质量简报 / NL2SQL（输入 = /api/dashboard/ai-material） | B 待开发 | B |
 | 7 | 前端联调 TC-FE（契约已冻结 /api 前缀 + 统一信封） | 待 C | C |
@@ -82,3 +83,4 @@ test_04 上架防重占 4009 + 生命周期  test_08 看板与批次 KPI 读取
 | 日期 | 版本 | 变更 |
 |---|---|---|
 | 2026-11-12 | v1.0 | 首版：31 端点交付 + 真库 8 项测试通过 + 5 处问题修复记录 |
+| 2026-11-12 | v1.1 | 修复 BUG-05（X-User-Id 审计断链：服务层 9 方法透传 + 路由层 9/9 透传，HTTP 端到端复验通过）；TC-DB-13/14/15 销项（截图 12~16）；fn 加固与 README §3.2.1 完成；data/ 来源说明与样例交付；05 性能文档补空（实验 3/4/5、5 次重复测量、fn 16s） |

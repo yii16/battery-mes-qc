@@ -163,24 +163,26 @@ $env:PYTHONPATH = "$PWD\backend"
 battery-mes-qc/
 ├── README.md               # 项目说明文档（本文件）
 ├── .gitignore              # Git忽略配置
-├── Battery_MES_QMS_DB_Implementation_v1/  # 核心数据库实施包（当前主线）
+├── Battery_MES_QMS_DB_Implementation_v1/  # 核心数据库实施包
 │   ├── database/           # 00~12 号正式数据库脚本
-│   ├── docs/               # 实施包原始说明文档
-│   └── legacy/             # 旧版表结构归档
-├── backend/                # 后端 FastAPI 代码（待开发）
-├── frontend/               # 前端 Vue3 代码（待开发）
-├── data-gen/               # Python 造数脚本与配置文件
-├── docs/                   # 项目相关文档
-│   ├── A_数据库实施与修改记录.txt
-│   ├── B_API契约.md        # 后端接口、字段与模板生成契约
-│   ├── B_验收记录.md       # B 阶段测试与验收证据
-│   ├── 01_接口契约.md
-│   ├── 02_数据字典.md
-│   ├── 03_数据库设计说明.md
-│   ├── 04_测试用例与记录.md
-│   ├── 05_性能对比记录.md
-│   ├── 06_Vastbase 使用反馈.md
-│   ├── ...
-│   └── screenshots/        # 验收截图存档（A2-A8已齐备）
-└── scripts/                # 辅助脚本（备份恢复、并发压测等）
+│   ├── docs/               # 实施包原始说明文档（分工/验收矩阵/数据模型决策）
+│   └── legacy/             # 旧版 11 表 DDL 归档（已弃用，勿执行）
+├── backend/                # 后端 FastAPI（已上线）
+│   ├── app/routers/        # B：curves/templates/curve_refs/health
+│   │                       # A：base_data/production/dashboard
+│   ├── app/services|schemas|core|db/
+│   └── tests/              # unittest（B 60 项 + A 8 项）
+├── scripts/                # B：曲线/模板生成、导入与校验、Mongo 索引初始化
+├── data/                   # 数据提交项：数据来源说明.md + samples 真实样例
+├── docs/                   # 项目文档与验收证据
+│   ├── 01~06 号项目文档    # 接口契约v3.1/数据字典/设计说明/测试记录/性能/反馈
+│   ├── A_数据库实施与修改记录.md、A_后端Vastbase模块交付说明.md
+│   ├── B_API契约.md、B_验收记录.md
+│   └── screenshots/        # 验收截图（20 张）
+├── frontend/               # 前端 Vue3（C 开发中，待建目录）
+└── data-gen/               # （规划）A 导出身份文件与 B 造数的交接目录，可暂用 data/samples
 ```
+
+> 文档索引：接口与字段以 `docs/01_接口契约.md`（v3.1）与 `docs/B_API契约.md` 为准；
+> 数据字段见 `docs/02_数据字典.md`；测试证据见 `docs/04_测试用例与记录.md` 与
+> `docs/screenshots/`（20 张）；A 侧本次交付详见 `docs/A_后端Vastbase模块交付说明.md`。

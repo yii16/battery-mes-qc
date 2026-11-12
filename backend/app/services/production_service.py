@@ -73,13 +73,15 @@ class ProductionService:
         ):
             raise conflict("工单号已存在：%s" % data["order_no"])
         try:
-            return vastbase.query_one(
-                """INSERT INTO mes_production_order
-                   (order_id, order_no, batch_no, model_id, target_quantity)
-                   VALUES (%s,%s,%s,%s,%s) RETURNING *""",
-                (order_id, data["order_no"], data["batch_no"],
-                 data["model_id"], data["target_quantity"])
-            )
+            with vastbase.transaction(user_id=user_id) as cursor:
+                cursor.execute(
+                    """INSERT INTO mes_production_order
+                       (order_id, order_no, batch_no, model_id, target_quantity)
+                       VALUES (%s,%s,%s,%s,%s) RETURNING *""",
+                    (order_id, data["order_no"], data["batch_no"],
+                     data["model_id"], data["target_quantity"])
+                )
+                return cursor.fetchone()
         except pg_errors.Error as exc:
             raise _translate(exc, "工单创建失败")
 

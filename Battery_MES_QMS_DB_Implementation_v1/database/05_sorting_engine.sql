@@ -54,7 +54,8 @@ BEGIN
   UPDATE mes_cell_instance c
   SET current_step='SORTED'
   WHERE c.batch_no=p_batch_no
-    AND EXISTS (
+    AND c.current_step='INSPECTED'   -- 守卫(BUG-04加固,2026-11-12)：仅推进待分选态电芯；
+    AND EXISTS (                     -- 中间态电芯保持原状，不令整批分选撞逐级状态机触发器
       SELECT 1 FROM qms_inspection_result i
       WHERE i.cell_code=c.cell_code AND i.is_final=TRUE
         AND i.allocated_grade <> 'PENDING'

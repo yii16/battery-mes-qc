@@ -58,7 +58,7 @@ $env:PYTHONPATH = "$PWD\backend"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -v
 ```
 
-结果：**Ran 59 tests, OK**（2026-11-11 使用本地 MongoDB 7.0.45；此前 43 项为 Atlas 记录）。测试库 `battery_mes_unittest` 结束后自动删除，不污染 `battery_mes`。
+结果：**Ran 60 tests, OK**（2026-11-12 使用 Atlas `battery_mes_unittest`；此前 59 项为本地 Mongo 记录）。测试库 `battery_mes_unittest` 结束后自动删除，不污染 `battery_mes`。
 
 覆盖内容：
 
@@ -115,7 +115,7 @@ backend/app/routers/curves.py        曲线接口
 backend/app/routers/templates.py     模板接口
 backend/app/routers/curve_refs.py    双库联动接口
 backend/app/main.py                  路由注册、生命周期、异常处理
-backend/tests/*                      59 项测试（含生成器/曲线各 12、6 项）
+backend/tests/*                      60 项测试（含生成器/曲线各 12、6 项）
 scripts/curve_data.py                身份解析、曲线模拟、文件解析、文档校验
 scripts/generate_curves.py           曲线生成器（身份驱动，dry-run/apply）
 scripts/import_curves.py             曲线文件幂等导入
@@ -315,3 +315,43 @@ $env:PYTHONPATH = "$PWD\backend"
 - `cell_code / batch_no / bind_id / process_type / model_id` 导出（CSV/JSON/JSONL）；
 - 同一电芯化成/分容的 `bind_id` 与复测规则；
 - Vastbase 连接信息，用于曲线引用登记与双库一致性校验。
+
+## 9. 单条创建接入自动引用登记（2026-11-12）
+
+### 9.1 修改范围
+
+只改路由层，不动 `curve_service.py`、`curve_ref_service.py`、`outbox_service.py`：
+
+- `backend/app/routers/curves.py`：`POST /api/curves` 在 MongoDB 写入后调用
+  `curve_ref_service.register_by_id()`；
+- 新建与重复提交都会尝试登记，重复提交可补齐历史漏登记；
+- 响应新增 `data.reference_registration`，取值为 `registered` 或 `queued`；
+- 登记失败/未配置时进入 outbox，不阻断曲线写入。
+
+受影响行为：新曲线在 Vastbase 未配置时会产生 outbox 任务，
+因此 `DELETE /api/curves/{id}` 返回 **409 / code 4006**（存在待登记引用），
+而不是之前的 503；归档接口仍可用。
+
+### 9.2 验证结果
+
+Atlas 已恢复，使用 `battery_mes_unittest` 执行：
+
+```
+Ran 60 tests in 99.064s
+OK
+```
+
+关键用例：
+
+| 用例 | 结果 |
+|---|---|
+| 新建曲线自动登记（Vastbase 未配置） | `reference_registration.status = queued`，outbox 1 条 |
+| 重复提交 | HTTP 200、`duplicate=true`，再次尝试登记，outbox 仍 1 条 |
+| 清除 outbox 后重复提交 | 重新生成 outbox 任务，证明可补偿漏登记 |
+| 删除待登记曲线 | HTTP 409 / code 4006，文档保留 |
+| 归档 | 成功 |
+
+### 9.3 尚未完成
+
+- 批量接口 `POST /api/curves/batch` 尚未自动登记（用户要求先做单条）；
+- 真实 Vastbase 登记需 A 提供连接信息后联调。

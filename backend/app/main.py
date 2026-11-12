@@ -8,7 +8,15 @@ from app.config import settings
 from app.core.responses import register_exception_handlers, success
 from app.db.mongodb import mongodb
 from app.db.vastbase import vastbase
-from app.routers import curve_refs, curves, health, templates
+from app.routers import (  # noqa: F401  路由注册清单
+    base_data,       # A：主数据（型号/规则/批次/机柜/通道）
+    curve_refs,      # B：双库联动（引用登记/补偿/一致性）
+    curves,          # B：曲线数据
+    dashboard,       # A：统计看板
+    health,          # B：健康检查
+    production,      # A：生产流程与质检
+    templates        # B：工艺模板
+)
 
 logging.basicConfig(
     level=logging.DEBUG if settings.DEBUG else logging.INFO,
@@ -80,11 +88,14 @@ app.add_middleware(
 )
 
 
-# 注册路由
+# 注册路由（B：MongoDB 业务；A：Vastbase 业务）
 app.include_router(health.router)
 app.include_router(curves.router)
 app.include_router(templates.router)
 app.include_router(curve_refs.router)
+app.include_router(base_data.router)
+app.include_router(production.router)
+app.include_router(dashboard.router)
 
 
 @app.get("/")

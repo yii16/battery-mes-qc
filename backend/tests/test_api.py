@@ -14,6 +14,9 @@ import uvicorn
 
 from tests import base
 
+from app.db.indexes import OUTBOX_COLLECTION  # noqa: E402
+from app.db.mongodb import mongodb  # noqa: E402
+
 
 def setUpModule():
     base.setup_test_db()
@@ -110,11 +113,23 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(payload["code"], 200)
         doc_id = payload["data"]["id"]
 
+        registration = payload["data"]["reference_registration"]
+        self.assertEqual(registration["status"], "queued")
+        self.assertEqual(
+            registration["reason"], "vastbase_not_configured"
+        )
+
         status, payload = self._request(
             "POST", "/api/curves", base.curve_payload()
         )
         self.assertEqual(status, 200)
         self.assertTrue(payload["data"]["duplicate"])
+        self.assertEqual(
+            payload["data"]["reference_registration"]["status"], "queued"
+        )
+        self.assertEqual(
+            mongodb.get_collection(OUTBOX_COLLECTION).count_documents({}), 1
+        )
 
         status, payload = self._request(
             "GET", "/api/curves/%s?max_points=2" % doc_id
@@ -153,15 +168,19 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(payload["data"]["total"], 1)
         self.assertNotIn("points", payload["data"]["items"][0])
 
-    def test_delete_is_blocked_without_reference_check(self):
+    def test_delete_is_blocked_by_pending_reference_registration(self):
         _, payload = self._request(
             "POST", "/api/curves", base.curve_payload()
         )
         doc_id = payload["data"]["id"]
+        self.assertEqual(
+            payload["data"]["reference_registration"]["status"], "queued"
+        )
 
         status, payload = self._request("DELETE", "/api/curves/%s" % doc_id)
-        self.assertEqual(status, 503)
-        self.assertEqual(payload["code"], 5031)
+        self.assertEqual(status, 409)
+        self.assertEqual(payload["code"], 4006)
+        self.assertEqual(payload["details"]["outbox_status"], "PENDING")
 
         status, _ = self._request("GET", "/api/curves/%s" % doc_id)
         self.assertEqual(status, 200)
@@ -172,11 +191,39 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(payload["data"]["archived"])
 
+    def test_duplicate_create_retries_reference_registration(self):
+        _, payload = self._request(
+            "POST", "/api/curves", base.curve_payload()
+        )
+        doc_id = payload["data"]["id"]
+
+        # 模拟历史漏登记：清掉 outbox 后再次提交同一业务键
+        mongodb.get_collection(OUTBOX_COLLECTION).delete_many({})
+        self.assertEqual(
+            mongodb.get_collection(OUTBOX_COLLECTION).count_documents({}), 0
+        )
+
+        status, payload = self._request(
+            "POST", "/api/curves", base.curve_payload()
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(payload["data"]["duplicate"])
+        self.assertEqual(payload["data"]["id"], doc_id)
+        self.assertEqual(
+            payload["data"]["reference_registration"]["status"], "queued"
+        )
+        self.assertEqual(
+            mongodb.get_collection(OUTBOX_COLLECTION).count_documents({}), 1
+        )
+
     def test_reference_registration_queues_without_vastbase(self):
         _, payload = self._request(
             "POST", "/api/curves", base.curve_payload()
         )
         doc_id = payload["data"]["id"]
+        self.assertEqual(
+            payload["data"]["reference_registration"]["status"], "queued"
+        )
 
         status, payload = self._request(
             "POST", "/api/curve-refs", {"mongo_doc_id": doc_id}

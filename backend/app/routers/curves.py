@@ -22,9 +22,24 @@ router = APIRouter(prefix="/api", tags=["曲线数据"])
 
 @router.post("/curves", status_code=201)
 def create_curve(payload: CurveCreate, response: Response):
-    """新增曲线；同一业务键重复提交时返回已有文档（幂等）。"""
+    """新增曲线；MongoDB 保存后自动登记 Vastbase 引用。
 
+    - 新建或重复提交都会尝试登记，便于补齐历史漏登记数据；
+    - Vastbase 不可用时登记结果进入 outbox，不影响曲线写入；
+    - 重复业务键仍返回已有文档（HTTP 200）。
+    """
+
+    # 1. 保存 MongoDB
     result = CurveService.create_curve(payload.model_dump())
+
+    # 2. 无论新建还是重复提交，都尝试登记引用
+    mongo_doc_id = result.get("mongo_doc_id") or result.get("id")
+    registration = curve_ref_service.register_by_id(mongo_doc_id)
+
+    # 3. 返回引用登记结果
+    result["reference_registration"] = registration
+
+    # 4. 重复记录返回 HTTP 200
     if not result.get("created"):
         response.status_code = 200
     return success(result, msg=result.pop("message", "success"))

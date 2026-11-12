@@ -397,6 +397,121 @@ class ProductionService:
         return paged(items, total, page, page_size)
 
     @staticmethod
+    def list_inspections(
+        page: int,
+        page_size: int,
+        batch_no: Optional[str] = None,
+        cell_code: Optional[str] = None,
+        allocated_grade: Optional[str] = None,
+        is_final: Optional[bool] = None
+    ):
+        """分选/检测明细分页查询（qms_inspection_result + 电芯/工单）。"""
+
+        page = max(1, page)
+        page_size = min(max(1, page_size), MAX_PAGE_SIZE)
+
+        where = []
+        params = []
+        if batch_no:
+            where.append("c.batch_no = %s")
+            params.append(batch_no)
+        if cell_code:
+            where.append("i.cell_code = %s")
+            params.append(cell_code)
+        if allocated_grade:
+            where.append("i.allocated_grade = %s")
+            params.append(allocated_grade)
+        if is_final is not None:
+            where.append("i.is_final = %s")
+            params.append(is_final)
+
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+
+        base_sql = (
+            "FROM qms_inspection_result i "
+            "JOIN mes_cell_instance c ON c.cell_code = i.cell_code "
+            "LEFT JOIN mes_production_order o ON o.order_id = c.order_id"
+        )
+
+        total = vastbase.query_one(
+            "SELECT COUNT(*) AS c " + base_sql + where_sql, params
+        )["c"]
+
+        items = vastbase.query_all(
+            """SELECT i.result_id, i.cell_code, c.batch_no, o.order_no,
+                      c.model_id, i.inspection_no, i.actual_capacity,
+                      i.ocv1_voltage, i.ocv2_voltage, i.acir_value,
+                      i.calculated_k_val, i.allocated_grade, i.is_qualified,
+                      i.disposal_action, i.is_final, i.rule_id,
+                      i.inspected_by, i.inspected_time
+               """
+            + base_sql + where_sql
+            + " ORDER BY i.inspected_time DESC, i.result_id DESC "
+              "LIMIT %s OFFSET %s",
+            params + [page_size, (page - 1) * page_size]
+        )
+
+        return paged(items, total, page, page_size)
+
+    @staticmethod
+    def list_orders(
+        page: int,
+        page_size: int,
+        batch_no: Optional[str] = None,
+        order_status: Optional[str] = None
+    ):
+        """工单分页查询。
+
+        数据库没有 completed_quantity 原字段：
+        - cell_count：该工单已建电芯数；
+        - completed_quantity：current_step='SORTED' 的电芯数；
+        - target_quantity 为原表计划数量。
+        """
+
+        page = max(1, page)
+        page_size = min(max(1, page_size), MAX_PAGE_SIZE)
+
+        where = []
+        params = []
+        if batch_no:
+            where.append("o.batch_no = %s")
+            params.append(batch_no)
+        if order_status:
+            where.append("o.order_status = %s")
+            params.append(order_status)
+
+        where_sql = (" WHERE " + " AND ".join(where)) if where else ""
+        base_sql = (
+            "FROM mes_production_order o "
+            "LEFT JOIN mes_cell_instance c ON c.order_id = o.order_id"
+        )
+
+        total = vastbase.query_one(
+            "SELECT COUNT(*) AS c FROM mes_production_order o" + where_sql,
+            params
+        )["c"]
+
+        items = vastbase.query_all(
+            """SELECT o.order_id, o.order_no, o.batch_no, o.model_id,
+                      o.target_quantity, o.order_status, o.start_time,
+                      o.finish_time, o.created_at,
+                      COUNT(c.cell_code) AS cell_count,
+                      COALESCE(SUM(CASE WHEN c.current_step='SORTED'
+                                        THEN 1 ELSE 0 END),0)
+                        AS completed_quantity
+               """
+            + base_sql + where_sql
+            + """ GROUP BY o.order_id, o.order_no, o.batch_no, o.model_id,
+                         o.target_quantity, o.order_status, o.start_time,
+                         o.finish_time, o.created_at
+                  ORDER BY o.created_at DESC, o.order_id
+                  LIMIT %s OFFSET %s""",
+            params + [page_size, (page - 1) * page_size]
+        )
+
+        return paged(items, total, page, page_size)
+
+    @staticmethod
     def cell_trace(cell_code: str):
         base = vastbase.query_one(
             "SELECT * FROM v_cell_trace WHERE cell_code = %s", (cell_code,)

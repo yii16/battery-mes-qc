@@ -30,6 +30,7 @@ from dotenv import load_dotenv  # noqa: E402
 load_dotenv(BACKEND_DIR / ".env")
 
 from app.db.mongodb import mongodb  # noqa: E402
+from app.services.batch_ref_service import BatchReferenceService  # noqa: E402
 from app.services.curve_service import CurveService  # noqa: E402
 from scripts import curve_data  # noqa: E402
 
@@ -37,17 +38,95 @@ BATCH_DOC_LIMIT = 50
 BATCH_POINT_LIMIT = 100_000
 
 
+def _register_written_documents(
+    chunk: List[Dict[str, Any]],
+    result: Dict[str, Any],
+    summary: Dict[str, Any]
+) -> None:
+    """对 bulk_upsert 成功写入的文档批量登记引用。"""
+
+    documents = []
+    for item in result.get("items", []):
+        index = item.get("index")
+        if item.get("action") not in ("created", "updated", "skipped"):
+            continue
+        if not item.get("mongo_doc_id"):
+            continue
+        if index is None or index >= len(chunk):
+            continue
+        raw = chunk[index]
+        documents.append({
+            "mongo_doc_id": item["mongo_doc_id"],
+            "cell_code": raw.get("cell_code"),
+            "batch_no": raw.get("batch_no"),
+            "bind_id": raw.get("bind_id"),
+            "process_type": raw.get("process_type"),
+            "step_no": raw.get("step_no"),
+            "step_name": raw.get("step_name")
+        })
+
+    if not documents:
+        return
+
+    try:
+        registration = BatchReferenceService().register_documents(documents)
+    except Exception as exc:
+        summary["reference_errors"] += len(documents)
+        summary["errors"].append({
+            "batch": "reference_registration",
+            "error": getattr(exc, "msg", str(exc))
+        })
+        return
+
+    summary["registered"] += registration["registered"]
+    summary["queued"] += registration["queued"]
+    summary["reference_errors"] += registration["errors"]
+    for item in registration.get("items", []):
+        if item.get("status") == "error":
+            summary["errors"].append({
+                "batch": "reference_registration",
+                "index": item.get("index"),
+                "mongo_doc_id": item.get("mongo_doc_id"),
+                "error_code": item.get("error_code"),
+                "error": item.get("error")
+            })
+
+
+def _flush_chunk(
+    chunk: List[Dict[str, Any]],
+    summary: Dict[str, Any],
+    overwrite: bool,
+    register_refs: bool
+) -> None:
+    if not chunk:
+        return
+
+    result = CurveService.bulk_upsert(chunk, overwrite=overwrite)
+    summary["created"] += result["created"]
+    summary["updated"] += result["updated"]
+    summary["skipped"] += result["skipped"]
+    summary["invalid"] += result["invalid"]
+    summary["errors"].extend(result["errors"])
+    if register_refs:
+        _register_written_documents(chunk, result, summary)
+    chunk.clear()
+
+
 def import_documents(
     documents: List[Dict[str, Any]],
-    overwrite: bool = False
+    overwrite: bool = False,
+    register_refs: bool = True
 ) -> Dict[str, Any]:
-    """分批幂等导入，返回汇总。"""
+    """分批幂等导入，返回汇总；register_refs=True 时自动登记引用。"""
 
     summary: Dict[str, Any] = {
         "created": 0,
         "updated": 0,
         "skipped": 0,
         "invalid": 0,
+        "registered": 0,
+        "queued": 0,
+        "reference_errors": 0,
         "errors": []
     }
 
@@ -60,23 +139,10 @@ def import_documents(
 
         if (len(chunk) >= BATCH_DOC_LIMIT
                 or chunk_points >= BATCH_POINT_LIMIT):
-            result = CurveService.bulk_upsert(chunk, overwrite=overwrite)
-            summary["created"] += result["created"]
-            summary["updated"] += result["updated"]
-            summary["skipped"] += result["skipped"]
-            summary["invalid"] += result["invalid"]
-            summary["errors"].extend(result["errors"])
-            chunk = []
+            _flush_chunk(chunk, summary, overwrite, register_refs)
             chunk_points = 0
 
-    if chunk:
-        result = CurveService.bulk_upsert(chunk, overwrite=overwrite)
-        summary["created"] += result["created"]
-        summary["updated"] += result["updated"]
-        summary["skipped"] += result["skipped"]
-        summary["invalid"] += result["invalid"]
-        summary["errors"].extend(result["errors"])
-
+    _flush_chunk(chunk, summary, overwrite, register_refs)
     return summary
 
 
@@ -96,6 +162,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--skip-invalid", action="store_true",
         help="存在非法文档时仍导入合法部分（默认整体不写）"
+    )
+    parser.add_argument(
+        "--skip-ref-registration", action="store_true",
+        help="只写 MongoDB，不自动登记 Vastbase 引用"
     )
     parser.add_argument(
         "--json", action="store_true",
@@ -127,7 +197,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     result = None
     if args.apply and documents:
-        result = import_documents(documents, overwrite=args.overwrite)
+        result = import_documents(
+            documents,
+            overwrite=args.overwrite,
+            register_refs=not args.skip_ref_registration
+        )
 
     if args.json:
         print(json.dumps({
@@ -145,15 +219,22 @@ def main(argv: Optional[List[str]] = None) -> int:
             print("  [invalid] #%s %s" % (error.get("index"), error.get("error")))
 
         if result is not None:
-            print("写入结果：created=%d updated=%d skipped=%d invalid=%d"
-                  % (
-                      result["created"], result["updated"],
-                      result["skipped"], result["invalid"]
-                  ))
+            print(
+                "写入结果：created=%d updated=%d skipped=%d invalid=%d "
+                "registered=%d queued=%d reference_errors=%d"
+                % (
+                    result["created"], result["updated"],
+                    result["skipped"], result["invalid"],
+                    result["registered"], result["queued"],
+                    result["reference_errors"]
+                )
+            )
         else:
             print("dry-run：未写入 MongoDB。确认后加 --apply。")
 
     has_problem = bool(errors and not args.skip_invalid)
+    if result is not None and result.get("reference_errors", 0) > 0:
+        has_problem = True
     return 1 if has_problem else 0
 
 

@@ -208,29 +208,110 @@ class CurveService:
         }
 
     @staticmethod
+    def _raw_business_key(raw: Any) -> Optional[Dict[str, Any]]:
+        if not isinstance(raw, dict):
+            return None
+
+        key = {}
+        for field in ("cell_code", "process_type", "step_no", "bind_id"):
+            if field in raw:
+                key[field] = raw[field]
+        return key or None
+
+    @staticmethod
+    def _find_ids_by_keys(
+        collection,
+        keys: Sequence[Dict[str, Any]],
+        chunk_size: int = 100
+    ) -> Dict[tuple, str]:
+        """按业务键批量查询 MongoDB 文档 ID。"""
+
+        result: Dict[tuple, str] = {}
+        unique_keys = []
+        seen = set()
+
+        for key in keys:
+            marker = tuple(
+                key.get(field)
+                for field in ("cell_code", "process_type", "step_no", "bind_id")
+            )
+            if marker not in seen:
+                seen.add(marker)
+                unique_keys.append(key)
+
+        for start in range(0, len(unique_keys), chunk_size):
+            chunk = unique_keys[start:start + chunk_size]
+            cursor = collection.find(
+                {"$or": chunk},
+                {
+                    "_id": 1,
+                    "cell_code": 1,
+                    "process_type": 1,
+                    "step_no": 1,
+                    "bind_id": 1
+                }
+            )
+            for document in cursor:
+                marker = (
+                    document.get("cell_code"),
+                    document.get("process_type"),
+                    document.get("step_no"),
+                    document.get("bind_id")
+                )
+                result[marker] = str(document["_id"])
+
+        return result
+
+    @staticmethod
+    def _key_marker(key: Dict[str, Any]) -> tuple:
+        return tuple(
+            key.get(field)
+            for field in ("cell_code", "process_type", "step_no", "bind_id")
+        )
+
+    @staticmethod
     def bulk_upsert(
         curves: Sequence[Dict[str, Any]],
         overwrite: bool = False
     ) -> Dict[str, Any]:
-        """批量幂等写入。
+        """批量幂等写入，并返回逐条文档 ID 供引用登记使用。
 
         overwrite=False: 已存在则跳过（适合重复执行导入脚本）；
         overwrite=True : 用本次数据覆盖 points 与元数据。
+
+        items 中的 action：
+        - created: 本次插入
+        - updated: overwrite=true 且已有文档
+        - skipped: 已存在且未覆盖
+        - invalid/error: 校验失败或 bulk_write 写失败
         """
 
         now = CurveService._now()
         operations = []
         errors: List[Dict[str, Any]] = []
+        items: List[Optional[Dict[str, Any]]] = [None] * len(curves)
+        records: List[Dict[str, Any]] = []
+        keys: List[Dict[str, Any]] = []
 
         for index, raw in enumerate(curves):
             try:
                 model = CurveService._validate(raw)
                 document = CurveService._build_document(model, now)
             except Exception as exc:  # 单条失败不影响其他记录
+                message = getattr(exc, "msg", str(exc))
+                business_key = CurveService._raw_business_key(raw)
                 errors.append({
                     "index": index,
-                    "error": getattr(exc, "msg", str(exc))
+                    "business_key": business_key,
+                    "error": message
                 })
+                items[index] = {
+                    "index": index,
+                    "mongo_doc_id": None,
+                    "business_key": business_key,
+                    "action": "invalid",
+                    "error": message
+                }
                 continue
 
             key = CurveService._business_key(model)
@@ -248,6 +329,12 @@ class CurveService:
             else:
                 update = {"$setOnInsert": document}
 
+            records.append({
+                "index": index,
+                "key": key,
+                "op_index": len(operations)
+            })
+            keys.append(key)
             operations.append(UpdateOne(key, update, upsert=True))
 
         if not operations:
@@ -257,26 +344,80 @@ class CurveService:
                 "updated": 0,
                 "skipped": 0,
                 "invalid": len(errors),
-                "errors": errors
+                "errors": errors,
+                "items": items
             }
 
         collection = CurveService.get_collection()
+
+        # 写入前记录已存在的业务键，用于区分 created/skipped/updated
+        existing_before = CurveService._find_ids_by_keys(collection, keys)
+        upserted_ids: Dict[int, Any] = {}
+        write_errors: Dict[int, str] = {}
 
         try:
             result = collection.bulk_write(operations, ordered=False)
             upserted = result.upserted_count
             matched = result.matched_count
             modified = result.modified_count
+            upserted_ids = dict(result.upserted_ids or {})
         except BulkWriteError as exc:
             details = exc.details or {}
             upserted = details.get("upserted_count", details.get("nUpserted", 0))
             matched = details.get("nMatched", 0)
             modified = details.get("nModified", 0)
+            for entry in details.get("upserted", []):
+                upserted_ids[int(entry.get("index"))] = entry.get("_id")
             for item in details.get("writeErrors", []):
+                op_index = int(item.get("index"))
+                write_errors[op_index] = str(item.get("errmsg", ""))[:300]
+
+        # 写入后统一查询 ID；覆盖 upserted 与 matched 两种情况
+        ids_after = CurveService._find_ids_by_keys(collection, keys)
+        ids_after.update(existing_before)
+
+        for record in records:
+            index = record["index"]
+            key = record["key"]
+            op_index = record["op_index"]
+            marker = CurveService._key_marker(key)
+            doc_id = upserted_ids.get(op_index) or ids_after.get(marker)
+
+            if op_index in write_errors:
+                action = "error"
+                error = write_errors[op_index]
                 errors.append({
-                    "index": item.get("index"),
-                    "error": str(item.get("errmsg", ""))[:300]
+                    "index": index,
+                    "business_key": key,
+                    "error": error
                 })
+            else:
+                error = None
+                if op_index in upserted_ids:
+                    action = "created"
+                elif marker in existing_before:
+                    action = "updated" if overwrite else "skipped"
+                else:
+                    # 并发写入导致未在写入前查到：按 matched 处理
+                    action = "updated" if overwrite else "skipped"
+
+            items[index] = {
+                "index": index,
+                "mongo_doc_id": str(doc_id) if doc_id else None,
+                "business_key": key,
+                "action": action,
+                "error": error
+            }
+
+        for index, item in enumerate(items):
+            if item is None:
+                items[index] = {
+                    "index": index,
+                    "mongo_doc_id": None,
+                    "business_key": None,
+                    "action": "error",
+                    "error": "未生成写入结果"
+                }
 
         if overwrite:
             created = upserted
@@ -293,7 +434,8 @@ class CurveService:
             "updated": updated,
             "skipped": skipped,
             "invalid": len(errors),
-            "errors": errors
+            "errors": errors,
+            "items": items
         }
 
     # ------------------------------------------------------------------

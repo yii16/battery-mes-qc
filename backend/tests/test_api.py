@@ -198,6 +198,7 @@ class ApiTest(unittest.TestCase):
         doc_id = payload["data"]["id"]
 
         # 模拟历史漏登记：清掉 outbox 后再次提交同一业务键
+        base.assert_safe_database(mongodb.get_database().name)
         mongodb.get_collection(OUTBOX_COLLECTION).delete_many({})
         self.assertEqual(
             mongodb.get_collection(OUTBOX_COLLECTION).count_documents({}), 0

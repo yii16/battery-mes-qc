@@ -1,14 +1,13 @@
 """Vastbase 业务接口测试（A 负责）。
 
 说明：
-- 未配置 VASTBASE_* 环境变量时全部用例自动 skip，不影响 B 的测试体系；
-- 已配置时直接对真实库执行（B 的 Mongo 测试用隔离测试库，而 Vastbase
-  云端库无隔离能力），因此本文件只使用 TST- 前缀数据并在结束时清理；
-- 审计日志（sys_audit_log）由触发器产生，属验收证据，不做清理；
-- 风格与 B 一致：标准库 unittest，PYTHONPATH=backend 下运行
-  python -m unittest discover -s backend/tests -t backend -v
+- **默认全部跳过**；只有显式设置 `RUN_VASTBASE_TESTS=1` 且配置了
+  `VASTBASE_*` 才执行，避免普通回归误写共享真库；
+- 真库测试使用 TST- 前缀数据并在结束时清理；审计日志由触发器产生，不做清理；
+- 风格与 B 一致：标准库 unittest，PYTHONPATH=backend 下运行。
 """
 
+import os
 import unittest
 
 from app.core.errors import AppError
@@ -17,10 +16,12 @@ from app.services.base_data_service import BaseDataService
 from app.services.dashboard_service import DashboardService
 from app.services.production_service import ProductionService
 
-# 与 B 的 CI 习惯一致：未配置关系库时跳过，不报失败
+RUN_VASTBASE_TESTS = os.getenv("RUN_VASTBASE_TESTS", "").strip() == "1"
+
+# 默认跳过；必须显式开启真库写入测试
 skip_no_vastbase = unittest.skipUnless(
-    vastbase.is_configured(),
-    "未配置 VASTBASE_* 环境变量，跳过 Vastbase 业务测试"
+    RUN_VASTBASE_TESTS and vastbase.is_configured(),
+    "需要设置 RUN_VASTBASE_TESTS=1 且配置 VASTBASE_* 才执行真库测试"
 )
 
 MODEL_ID = "TST-MODEL-001"
@@ -97,7 +98,7 @@ class VastbaseBusinessTest(unittest.TestCase):
     @staticmethod
     def _cleanup():
         """按外键逆序清理 TST- 前缀测试数据（可重复执行）。"""
-        if not vastbase.is_configured():
+        if not RUN_VASTBASE_TESTS or not vastbase.is_configured():
             return
         vastbase.execute(
             "DELETE FROM qms_inspection_result WHERE cell_code LIKE 'TST-%'")

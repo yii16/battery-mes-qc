@@ -3,6 +3,10 @@
 执行日期：2026-11-10
 执行环境：Windows 11，Python 3.9.1（`.venv`），MongoDB Atlas 8.0.37，网络为手机热点 + Clash 完全退出。
 
+> 2026-11-12 更新：Vastbase 已接入，T06–T15 双库联动手工验收通过；
+> 当前业务库 22 条曲线 / 22 条引用（1 条归档），Outbox pending=0、failed=0、
+> DONE 历史任务 1 条。详见 `docs/B_双数据库联动测试记录.md`。
+>
 > 说明：MongoDB Atlas 之前出现过 TLS 握手错误，本次以实际 `ping`、健康检查和测试结果为准。
 > 连接串与密码只保存在 `backend/.env`，未提交仓库。
 
@@ -58,7 +62,10 @@ $env:PYTHONPATH = "$PWD\backend"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -v
 ```
 
-结果：**Ran 60 tests, OK**（2026-11-12 使用 Atlas `battery_mes_unittest`；此前 59 项为本地 Mongo 记录）。测试库 `battery_mes_unittest` 结束后自动删除，不污染 `battery_mes`。
+结果：**B 侧 130 项 unittest 通过**（2026-11-12，唯一测试库
+`battery_mes_unittest_<uuid>`）。当前完整 `discover` 为 **138 项**
+（B 130 + A 的 `test_vastbase_api.py` 8 项真库测试）；A 的 8 项默认 skip，
+需显式 `RUN_VASTBASE_TESTS=1` 才执行。测试库结束后自动删除，不污染 `battery_mes`。
 
 覆盖内容：
 
@@ -72,7 +79,7 @@ $env:PYTHONPATH = "$PWD\backend"
 | 批次统计 | 2 文档、2 电芯、6 采样点 |
 | 更新/归档 | 更新工步名、空更新拒绝、归档后默认列表不可见 |
 | 模板版本 | 自动版本 1→2、重复版本 409、启用后旧版本停用并写 `effective_to`、停用、元数据更新、步骤不可改 |
-| HTTP 层 | `/api/health`、`/health/live`、`/health/ready`、`/openapi.json`、曲线 CRUD、删除保护 503、引用登记 202 入 outbox、模板流程、错误信封 |
+| HTTP 层 | `/api/health`、`/health/live`、`/health/ready`、`/openapi.json`、曲线 CRUD、删除保护 409/4006、引用登记 202 入 outbox、模板流程、错误信封 |
 | 双库联动 | 未配置 Vastbase 时登记进入 outbox，retry 返回 503，待办可查询 |
 | 模板生成器 | FORMATION/GRADING 各 3 版本、Schema 校验、工步顺序、参数上下限、种子可复现 |
 | 生成器幂等 | dry-run 不写库、apply 写测试库、重复执行 skip=6 且文档 ID 不变、历史版本不被覆盖 |
@@ -83,7 +90,7 @@ $env:PYTHONPATH = "$PWD\backend"
 以 `uvicorn app.main:app` 启动（业务库 `battery_mes`）后请求：
 
 ```
-/api/health          200  status=degraded  mongodb=connected  vastbase=not_configured  outbox=0/0
+/api/health          200  status=degraded  mongodb=connected  vastbase=not_configured（当时）  outbox=0/0
 /api/health/live     200  status=alive
 /api/health/ready    200  status=ready
 /openapi.json        200  paths=23
@@ -91,8 +98,8 @@ $env:PYTHONPATH = "$PWD\backend"
 /api/templates       200  code=200 total=0   （模板生成前；第三阶段完成后为 6）
 ```
 
-说明：`/api/health` 返回 `degraded` 是当前预期状态 —— MongoDB 链路正常，
-Vastbase 尚未配置（等待 A），因此双库联动接口 503，但曲线/模板接口可用。
+说明：该次冒烟时 Vastbase 尚未配置，因此 `/api/health` 为 `degraded`；
+2026-11-12 已配置 Vastbase 并通过 T06–T15，当前健康检查为 `ok`。
 Swagger `/docs` 正常可访问。
 
 ## 5. 本次交付文件
@@ -115,7 +122,7 @@ backend/app/routers/curves.py        曲线接口
 backend/app/routers/templates.py     模板接口
 backend/app/routers/curve_refs.py    双库联动接口
 backend/app/main.py                  路由注册、生命周期、异常处理
-backend/tests/*                      60 项测试（含生成器/曲线各 12、6 项）
+backend/tests/*                      130 项测试（B 侧；含看板/明细/工单查询测试）
 scripts/curve_data.py                身份解析、曲线模拟、文件解析、文档校验
 scripts/generate_curves.py           曲线生成器（身份驱动，dry-run/apply）
 scripts/import_curves.py             曲线文件幂等导入
@@ -130,20 +137,23 @@ backend/tests/test_generate_templates.py  模板生成器测试
 backend/requirements.txt             UTF-8 重写
 backend/.env.example                 补充配置项
 docs/B_API契约.md                    对 A/C 的接口与字段契约
+docs/B_双数据库联动测试记录.md        T06–T15 手工验收记录与当前数据基线
 ```
 
 ## 6. 尚未完成 / 等待项
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| Vastbase 实际连接 | 等待 A | 本地未配置 `VASTBASE_*`，连接池代码已就绪但未连真库 |
-| `mes_process_curve_ref` 登记 SQL 实测 | 等待 A | SQL 已按 `01_schema_fresh.sql` 编写，需 A 建表后联调 |
-| 双库一致性校验实测 | 等待 A | 接口已实现，缺测试数据 |
-| 电芯/工单/质检/Dashboard API | 等待 A 的表与数据字典 | 先冻结 JSON 契约再开发 |
-| 工艺模板模拟数据 | 已完成 | `scripts/generate_templates.py`，已写入 6 个文档 |
-| 曲线生成/导入/校验脚本 | 已完成 | `generate_curves.py`、`import_curves.py`、`validate_curves.py`，已在本地 Mongo 验证 |
-| 曲线真实造数 | 等待 A | 需要 `cell_code/batch_no/bind_id` 导出；B 不自行编造身份 |
-| AI 质量简报 | 未开始 | 按 P0/P1 顺序，核心业务完成后再做 |
+| Vastbase 实际连接 | 已完成 | T06–T15 使用真实 Vastbase 完成联调 |
+| `mes_process_curve_ref` 登记 SQL 实测 | 已完成 | 18 条基准 + T07/T12/T13/T15 测试引用均成功 |
+| 双库一致性校验实测 | 已完成 | 基准 18/18；T14 21/21；T15 22/22（1 条归档） |
+| 电芯/工单/质检/Dashboard API | 已由 A 交付 | 31 个端点；A 声明 8 项真库测试通过 |
+| 工艺模板模拟数据 | 已完成 | `scripts/generate_templates.py`，6 个文档 |
+| 曲线生成/导入/校验脚本 | 已完成 | 生成/导入/校验脚本已在测试库验证 |
+| 曲线真实造数 | 部分完成 | 已用 A 的演示绑定生成 18 条基准；10 万级全量待身份导出 |
+| 批量接口/脚本自动登记 | 已完成 | HTTP API、生成/导入脚本、reconcile 工具均已接入 |
+| 完整 138 项测试复跑 | 已完成 | B 130 通过；A 的 8 项真库测试默认 skip |
+| AI 质量简报 | 未开始 | `/api/ai/quality-report`、`ai_briefings` 尚未实现 |
 
 ## 7. 第三阶段：工艺模板模拟数据生成（2026-11-10）
 
@@ -302,19 +312,16 @@ validate：checked=18, invalid=0, duplicates=0
 
 ### 8.5 业务库写入情况
 
-本轮**没有向 `battery_mes` 写入任何曲线**；Atlas 上的模板仍是上一阶段的 6 个。
-真实造数等待 A 提供身份导出后执行：
+该阶段（曲线生成器验证时）**未向 `battery_mes` 写入曲线**；Atlas 上的模板为 6 个。
+2026-11-12 的 T12–T15 已向业务库写入测试曲线，当前共 22 条曲线/22 条引用，
+其中 1 条归档，详见 §10 与 `docs/B_双数据库联动测试记录.md`。
 
-```powershell
-$env:PYTHONPATH = "$PWD\backend"
-.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.csv --apply
-```
+### 8.6 后续联调状态（2026-11-12 更新）
 
-### 8.6 下一阶段等待 A
-
-- `cell_code / batch_no / bind_id / process_type / model_id` 导出（CSV/JSON/JSONL）；
-- 同一电芯化成/分容的 `bind_id` 与复测规则；
-- Vastbase 连接信息，用于曲线引用登记与双库一致性校验。
+- A 的身份/绑定数据：已提供，并用于 18 条基准曲线及 T07/T12/T13/T15 测试；
+- `bind_id` 与复测规则：演示流程已验证；正式产线规则仍待 A 确认；
+- Vastbase 连接：已完成，T06–T15 双库联动验收通过；
+- 剩余：10 万级全量造数、批量自动登记、AI 质量简报。
 
 ## 9. 单条创建接入自动引用登记（2026-11-12）
 
@@ -337,7 +344,7 @@ $env:PYTHONPATH = "$PWD\backend"
 Atlas 已恢复，使用 `battery_mes_unittest` 执行：
 
 ```
-Ran 60 tests in 99.064s
+Ran 60 tests (B 侧，当时) in 99.064s
 OK
 ```
 
@@ -351,7 +358,119 @@ OK
 | 删除待登记曲线 | HTTP 409 / code 4006，文档保留 |
 | 归档 | 成功 |
 
-### 9.3 尚未完成
+### 9.3 后续状态（2026-11-12 更新）
 
-- 批量接口 `POST /api/curves/batch` 尚未自动登记（用户要求先做单条）；
-- 真实 Vastbase 登记需 A 提供连接信息后联调。
+- 真实 Vastbase 登记已完成：T12 自动登记 `curve_ref_id=20`，T13/T14 完成
+  故障入队与恢复补偿 `curve_ref_id=21`；
+- T06–T15 手工验收全部通过，详见 `docs/B_双数据库联动测试记录.md`；
+- 批量 HTTP API、`generate_curves.py`、`import_curves.py` 均已接入自动登记；
+- reconcile 工具已提供，默认只读，`--apply` 才补偿；
+- 完整 138 项测试（B 130 + A 8）中 A 的 8 项默认 skip；
+- AI 质量简报尚未实现。
+
+## 10. T06–T15 双库联动验收摘要（2026-11-12）
+
+| 测试 | 结果 | 关键证据 |
+|---|---|---|
+| T06 重复登记幂等 | PASS | 引用 1→1，`curve_ref_id` 不变，总数 18→18 |
+| T07 删除保护 | PASS | 409/4006，Mongo/Vastbase 均保留 |
+| T08 分页/筛选 | PASS | 18 条无遗漏/重复，10/8 筛选正确 |
+| T09 电芯工步追溯 | PASS | FORMATION 1–10、GRADING 1–8 |
+| T10 详情/抽稀 | PASS | 256→21 点，原库 SHA256 不变 |
+| T11 分析/统计 | PASS | 3 份文档独立重算逐字段一致 |
+| T12 自动登记 | PASS | 201、`registered`、引用 20 |
+| T13 故障入队 | PASS | 8001 端口故障：`queued`、outbox 1 |
+| T14 恢复补偿 | PASS | `DONE`、引用 21、outbox 0/0 |
+| T15 归档 | PASS | 软删除、默认隐藏、引用 22 保留 |
+
+当前基线：**22 条曲线 / 22 条引用**，其中 **1 条归档**；Outbox
+`pending=0 / failed=0`，另有 1 条 T14 的 `DONE` 历史任务。
+测试数据按要求保留，未清理。
+
+## 11. 前端联调业务接口补充（2026-11-12）
+
+新增并测试：
+
+| 接口 | 说明 |
+|---|---|
+| `GET /api/dashboard/summary` | 全局/批次电芯数、检测数、合格/不良率、A/B/C/REJECT 分布 |
+| `GET /api/inspections` | 分选/检测明细分页，多条件筛选 |
+| `GET /api/orders` | 工单分页，含 cell_count 与派生 completed_quantity |
+
+测试：`test_business_query_service.py` 14 项 + `test_business_query_api.py` 8 项，
+全部使用 Fake Vastbase/Service，不访问共享真库。
+
+完整回归：
+
+```
+Ran 138 tests in 315.016s
+OK (skipped=8)
+```
+
+- B 侧 130 项通过；
+- A 的 8 项真库测试默认 skip；
+- 三个接口的真实 SQL 仍需 A 侧真库 opt-in 验证；
+只读 SQL 与对比清单见 `docs/B_新增接口真库只读验证清单.md`。
+
+## 12. A 口径定稿与 summary 独立 SQL（2026-11-12）
+
+A 已确认：
+
+- `completed_quantity` 按 `current_step='SORTED'`；
+- PENDING 是分选前临时状态，正常事务结束后最终检测不应停留 PENDING；
+  档位分布不含 PENDING，异常数据通过 `/api/inspections?allocated_grade=PENDING&is_final=true` 暴露；
+- 合格率为 `is_qualified=TRUE` 的最终检测 / `is_final=TRUE` 总数；
+- `total_cells` 包含全部已建电芯；`inspected_count` 只算最终检测；
+- summary 不存在批次 404/4004；inspections/orders 空分页 200；
+- summary 可使用独立 SQL，但必须与 `v_batch_grade_summary` 一致；
+- 暂不为 `order_status` 增加索引。
+
+summary 聚合 SQL（独立的完整 SQL）：
+
+```sql
+SELECT
+  COUNT(*) AS inspected_count,
+  COALESCE(SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END), 0)
+    AS qualified_count,
+  COALESCE(SUM(CASE WHEN NOT i.is_qualified THEN 1 ELSE 0 END), 0)
+    AS unqualified_count,
+  COALESCE(SUM(CASE WHEN i.allocated_grade = 'A' THEN 1 ELSE 0 END), 0)
+    AS grade_a_count,
+  COALESCE(SUM(CASE WHEN i.allocated_grade = 'B' THEN 1 ELSE 0 END), 0)
+    AS grade_b_count,
+  COALESCE(SUM(CASE WHEN i.allocated_grade = 'C' THEN 1 ELSE 0 END), 0)
+    AS grade_c_count,
+  COALESCE(SUM(CASE WHEN i.allocated_grade = 'REJECT' THEN 1 ELSE 0 END), 0)
+    AS reject_count,
+  ROUND(
+    100.0 * SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END)
+    / NULLIF(COUNT(*), 0), 2
+  ) AS qualified_rate_pct,
+  ROUND(
+    100.0 * SUM(CASE WHEN NOT i.is_qualified THEN 1 ELSE 0 END)
+    / NULLIF(COUNT(*), 0), 2
+  ) AS defect_rate_pct
+FROM mes_cell_instance c
+JOIN mes_production_order o ON o.order_id = c.order_id
+JOIN qms_inspection_result i
+  ON i.cell_code = c.cell_code AND i.is_final = TRUE
+[WHERE c.batch_no = %s];
+```
+
+`total_cells` 单独查询：
+
+```sql
+SELECT COUNT(*) AS c
+FROM mes_cell_instance c
+[WHERE c.batch_no = %s];
+```
+
+A 提供的演示数据对账预期：
+
+```text
+A=48111, B=48870, C=670, REJECT=2349
+qualified=96981, inspected=100000, qualified_rate=96.98%
+```
+
+自动化测试 `test_demo_distribution_matches_view` 已按该组数字验证
+summary 计数与 96.98% 合格率；真实 Vastbase 仍需 A 执行只读 SQL 对账。

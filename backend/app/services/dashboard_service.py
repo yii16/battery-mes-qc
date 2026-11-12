@@ -11,10 +11,98 @@
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from app.core.errors import not_found
 from app.db.vastbase import vastbase
 
 
 class DashboardService:
+
+    @staticmethod
+    def summary(batch_no: Optional[str] = None) -> Dict[str, Any]:
+        """全局/批次看板 KPI。
+
+        口径：
+        - total_cells：mes_cell_instance 数量（含未检测电芯）；
+        - inspected_count：qms_inspection_result 中 is_final=TRUE 的记录数；
+        - 合格率分母只使用已检测电芯，未检测电芯不计入不合格；
+        - 档位统计与 v_batch_grade_summary 的 A/B/C/REJECT 口径一致。
+        """
+
+        if batch_no:
+            exists = vastbase.query_one(
+                "SELECT 1 AS ok FROM mes_production_batch WHERE batch_no = %s",
+                (batch_no,)
+            )
+            if exists is None:
+                raise not_found("批次不存在：%s" % batch_no)
+
+        where = " WHERE c.batch_no = %s" if batch_no else ""
+        params = [batch_no] if batch_no else []
+
+        total_row = vastbase.query_one(
+            "SELECT COUNT(*) AS c FROM mes_cell_instance c" + where,
+            params
+        )
+        total_cells = int((total_row or {}).get("c") or 0)
+
+        row = vastbase.query_one(
+            """SELECT
+                   COUNT(*) AS inspected_count,
+                   COALESCE(SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END),0)
+                     AS qualified_count,
+                   COALESCE(SUM(CASE WHEN NOT i.is_qualified THEN 1 ELSE 0 END),0)
+                     AS unqualified_count,
+                   COALESCE(SUM(CASE WHEN i.allocated_grade='A' THEN 1 ELSE 0 END),0)
+                     AS grade_a_count,
+                   COALESCE(SUM(CASE WHEN i.allocated_grade='B' THEN 1 ELSE 0 END),0)
+                     AS grade_b_count,
+                   COALESCE(SUM(CASE WHEN i.allocated_grade='C' THEN 1 ELSE 0 END),0)
+                     AS grade_c_count,
+                   COALESCE(SUM(CASE WHEN i.allocated_grade='REJECT' THEN 1 ELSE 0 END),0)
+                     AS reject_count,
+                   ROUND(
+                     100.0 * SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END)
+                     / NULLIF(COUNT(*),0), 2
+                   ) AS qualified_rate_pct,
+                   ROUND(
+                     100.0 * SUM(CASE WHEN NOT i.is_qualified THEN 1 ELSE 0 END)
+                     / NULLIF(COUNT(*),0), 2
+                   ) AS defect_rate_pct
+               FROM mes_cell_instance c
+               JOIN mes_production_order o ON o.order_id = c.order_id
+               JOIN qms_inspection_result i
+                 ON i.cell_code = c.cell_code AND i.is_final = TRUE"""
+            + where,
+            params
+        ) or {}
+
+        inspected = int(row.get("inspected_count") or 0)
+        qualified = int(row.get("qualified_count") or 0)
+        unqualified = int(row.get("unqualified_count") or 0)
+
+        return {
+            "batch_no": batch_no,
+            "total_cells": total_cells,
+            "inspected_count": inspected,
+            "qualified_count": qualified,
+            "unqualified_count": unqualified,
+            "qualified_rate_pct": (
+                float(row["qualified_rate_pct"])
+                if row.get("qualified_rate_pct") is not None
+                else (round(100.0 * qualified / inspected, 2) if inspected else 0.0)
+            ),
+            "defect_rate_pct": (
+                float(row["defect_rate_pct"])
+                if row.get("defect_rate_pct") is not None
+                else (round(100.0 * unqualified / inspected, 2) if inspected else 0.0)
+            ),
+            "grade_distribution": {
+                "A": int(row.get("grade_a_count") or 0),
+                "B": int(row.get("grade_b_count") or 0),
+                "C": int(row.get("grade_c_count") or 0),
+                "REJECT": int(row.get("reject_count") or 0)
+            }
+        }
 
     @staticmethod
     def daily(limit: int = 60):

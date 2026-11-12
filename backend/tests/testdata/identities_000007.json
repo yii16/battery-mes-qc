@@ -1,0 +1,14 @@
+﻿[
+  {
+    "cell_code": "FC-BATCH-DEMO-001-000007",
+    "batch_no": "BATCH-DEMO-001",
+    "bind_id": 400114,
+    "process_type": "FORMATION"
+  },
+  {
+    "cell_code": "FC-BATCH-DEMO-001-000007",
+    "batch_no": "BATCH-DEMO-001",
+    "bind_id": 400149,
+    "process_type": "GRADING"
+  }
+]

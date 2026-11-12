@@ -441,7 +441,7 @@ class ProductionService:
 
         items = vastbase.query_all(
             """SELECT i.result_id, i.cell_code, c.batch_no, o.order_no,
-                      c.model_id, i.inspection_no, i.actual_capacity,
+                      o.model_id, i.inspection_no, i.actual_capacity,
                       i.ocv1_voltage, i.ocv2_voltage, i.acir_value,
                       i.calculated_k_val, i.allocated_grade, i.is_qualified,
                       i.disposal_action, i.is_final, i.rule_id,

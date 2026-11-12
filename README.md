@@ -67,6 +67,48 @@ $env:PYTHONPATH = "$PWD\backend"
 
 `.env`、`.venv`、缓存和大型数据文件不得提交仓库。
 
+#### 3.2.1 Vastbase 侧配置与启动（A 补充，conda 方式，任何成员可用）
+
+B 上方示例中的 `.venv` 路径是 B 本机的；其他成员请用 conda 创建等价环境（Python 3.9）：
+
+```powershell
+cd E:\battery-mes-qc            # 换成你自己的克隆路径
+conda create -n battery-mes python=3.9 -y
+conda activate battery-mes
+pip install -r backend\requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
+```
+
+在 `backend\.env` 中除 MongoDB 外，还需填写 Vastbase 连接（密码走组内密码表，勿提交）：
+
+```
+VASTBASE_HOST=8.138.15.150
+VASTBASE_PORT=5432
+VASTBASE_DATABASE=db10
+VASTBASE_USER=stu10
+VASTBASE_PASSWORD=<组内密码表>
+```
+
+连接校验与启动（在 `backend` 目录下执行，`app` 包可直接导入）：
+
+```powershell
+cd backend
+python -c "from app.db.vastbase import vastbase; print(vastbase.check_connection())"
+# 期望 {'status': 'connected', 'database': 'db10', 'schema': 'public', ...}
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+- `/api/health` 中 `vastbase.status=connected` 即打通；整体 `degraded` 若仅因 MongoDB
+  不可用属预期（A 侧业务不受影响）。
+- Vastbase 侧定向测试（需已配置 VASTBASE_*，未配置时自动跳过）：
+
+```powershell
+# 回到仓库根目录
+$env:PYTHONPATH = "$PWD\backend"
+python -m unittest tests.test_vastbase_api -v
+```
+
+- Vastbase 业务接口契约：`docs/01_接口契约.md`；交付与验证记录：`docs/A_后端Vastbase模块交付说明.md`
+
 ### 3.3 模拟数据生成（工艺模板）
 
 只写 MongoDB `process_templates`，不访问 Vastbase。默认 dry-run，`--apply` 才写入；
@@ -125,7 +167,6 @@ battery-mes-qc/
 │   ├── database/           # 00~12 号正式数据库脚本
 │   ├── docs/               # 实施包原始说明文档
 │   └── legacy/             # 旧版表结构归档
-├── legacy/                 # 旧版数据库脚本（已弃用）
 ├── backend/                # 后端 FastAPI 代码（待开发）
 ├── frontend/               # 前端 Vue3 代码（待开发）
 ├── data-gen/               # Python 造数脚本与配置文件

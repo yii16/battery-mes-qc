@@ -2,6 +2,8 @@
 .env
 .env.local
 backend/.env
+# 本地环境变量备份（可能含密钥，保留在本地但禁止提交）
+backend/.env.backup
 
 # Python
 __pycache__/
@@ -22,3 +24,4 @@ dist/
 .vscode/
 .idea/
 *.swp
+!data/samples/*.csv

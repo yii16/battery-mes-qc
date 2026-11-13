@@ -1,9 +1,9 @@
 # B 后端 API 契约（MongoDB / FastAPI）
 
 > 维护人：B。字段、路径、单位、枚举变更必须先通知 A、C 再改。
-> 当前状态：第二阶段（MongoDB 业务模块）已完成并通过 31 项自动化测试；
-> 第三阶段（模拟数据生成）与第五阶段（业务 API）待推进；
-> Vastbase 相关接口等待 A 提供连接信息与 `mes_process_curve_ref`。
+> 当前状态：B 阶段核心模块已完成；T06–T15 双库联动验收通过，
+> 详见 `docs/B_双数据库联动测试记录.md`。
+> 自动化：B 侧 130 项 unittest，A 侧 8 项真库测试（默认 skip）；AI 尚未完成。
 
 ## 1. 启动
 
@@ -69,7 +69,7 @@ $env:PYTHONPATH = "$PWD\backend"
 | 4009 | 409 | 唯一键冲突（模板版本已存在） |
 | 5000 | 500 | 内部错误 |
 | 5030 | 503 | MongoDB 不可用 |
-| 5031 | 503 | Vastbase 未配置/不可用（等待 A） |
+| 5031 | 503 | Vastbase 未配置/不可用 |
 
 ## 3. 数据契约（A/B/C 共同冻结）
 
@@ -119,6 +119,8 @@ $env:PYTHONPATH = "$PWD\backend"
   - `status = registered`：关系库登记成功；
   - `status = queued`：Vastbase 未配置或登记失败，任务已写入 outbox，等待补偿；
 - **重复提交同样会尝试登记**，用于补齐历史漏登记的曲线；
+- 依赖不可用或 5xxx 登记失败会进入 outbox；4xxx 数据冲突（如文档已登记到其他
+  业务键）会直接返回错误，此时 MongoDB 曲线已保存，需要人工核对；
 - `units` 可省略，默认且只允许 `V/A/C/s`；
 - 单文档最多 100000 个采样点（`CURVE_MAX_POINTS`），超过请拆分工步；
 - 时间戳必须非递减；
@@ -133,10 +135,30 @@ $env:PYTHONPATH = "$PWD\backend"
 ```
 
 `overwrite=false`：已存在则跳过；`true`：用本次数据覆盖 `points` 与元数据。
-单次最多 500 条，用于造数脚本，重复执行不会产生重复曲线。
+单次最多 500 条，重复执行不会产生重复曲线。
 
-注意：批量接口目前**不自动登记引用**；批量导入后需调用
-`POST /api/curve-refs`（或后续补的批量登记）来登记 outbox/引用。
+批量接口新增 `register_refs`（默认 **true**）：
+
+- `register_refs=true`：MongoDB 写入后，对有效 `mongo_doc_id`
+  自动调用批量登记；`created`、`updated`、`skipped` 均会尝试登记；
+  `invalid/error` 不登记；
+- 响应保留原有 `received/created/updated/skipped/invalid/errors/items`，
+  新增 `data.reference_registration`（汇总 + 逐条状态）；
+- 全部登记成功返回 HTTP 200；有 queued/outbox 任务返回 HTTP 202；
+- `register_refs=false`：跳过登记，`reference_registration.status=disabled`。
+
+批量登记接口：
+
+`POST /api/curve-refs/batch`
+
+```json
+{"mongo_doc_ids": ["6af5...", "6af5..."]}
+```
+
+- 最多 500 条；逐条返回 `registered/queued/error`；
+- 不存在/非法 ID 逐条 4004；同业务键不同文档逐条 4009；
+- 可恢复异常进入 outbox（HTTP 202）；不可恢复异常不进入 outbox；
+- 不覆盖已有引用，重复提交幂等。
 
 ### 4.3 查询
 
@@ -174,11 +196,22 @@ $env:PYTHONPATH = "$PWD\backend"
 | 接口 | 说明 |
 |---|---|
 | `PATCH /api/curves/{doc_id}` | 只改 `step_name/step_status/sampling_interval_ms/equipment_code/operator/points`，不改业务键 |
-| `POST /api/curves/{doc_id}/archive?reason=` | 软删除，默认查询不再返回 |
+| `POST /api/curves/{doc_id}/archive?reason=` | 软删除；写入 `is_archived/archived_at/archive_reason/updated_at` |
 | `DELETE /api/curves/{doc_id}` | 物理删除；**被引用或无法核验引用时拒绝**，请改用归档 |
 
-删除保护顺序：outbox 存在该文档任务 → 4006；Vastbase 未配置 → 5031；
-关系库存在 `mes_process_curve_ref` 记录 → 4006。
+归档契约（T15 实测）：
+
+- 文档不删除，采样点原样保留；`created_at` 不变；
+- 默认 `GET /api/curves`、`GET /api/cells/{code}/curves`、批次统计排除归档；
+  `include_archived=true` 可重新查到；
+- `GET /api/curves/{doc_id}` 不按归档过滤，详情与采样点仍可读取；
+- **Vastbase 引用不变**：`mes_process_curve_ref` 仍保留且 `curve_status=AVAILABLE`；
+  双库一致性校验仍把归档文档计入（T15 为 `1/1`）；
+- 重复归档幂等：再次调用返回 200，刷新 `archived_at`，不新增文档或引用。
+
+删除保护顺序：outbox 存在该文档任务（含 DONE）→ 4006；关系库存在
+`mes_process_curve_ref` 记录 → 4006；Vastbase 未配置且无 outbox → 5031。
+单条创建会自动登记，因此 Vastbase 未配置时通常会先进入 outbox，删除返回 4006。
 
 ## 5. 工艺模板接口
 
@@ -237,6 +270,7 @@ $env:PYTHONPATH = "$PWD\backend"
 | 接口 | 说明 |
 |---|---|
 | `POST /api/curve-refs` `{"mongo_doc_id": "..."}` | 登记到 `mes_process_curve_ref`；成功 200 `registered`，关系库不可用 202 `queued` |
+| `POST /api/curve-refs/batch` `{"mongo_doc_ids": [...]}` | 最多 500 条；逐条结果；全部成功 200，存在 queued 时 202 |
 | `GET /api/curve-refs/pending?limit=&due_only=` | 待补偿任务 |
 | `POST /api/curve-refs/retry?limit=` | 立即重试（Vastbase 未配置返回 503） |
 | `GET /api/curve-refs/by-doc/{mongo_doc_id}` | 查询关系库引用 |
@@ -249,7 +283,8 @@ $env:PYTHONPATH = "$PWD\backend"
 写 MongoDB
    ↓
 登记 mes_process_curve_ref
-   ├─ 成功 → outbox DONE
+   ├─ 成功且存在 outbox 任务 → 置 DONE
+   │  （直接成功且原本无任务时不创建 outbox 记录）
    └─ 失败 → outbox PENDING（退避重试，上限 CURVE_REF_MAX_ATTEMPTS）
               ├─ 重试成功 → DONE
               └─ 超过上限 → FAILED（人工处理）
@@ -258,13 +293,14 @@ $env:PYTHONPATH = "$PWD\backend"
 登记采用“先查文档 ID、再查 (bind_id, process_type, step_no)、最后 INSERT/UPDATE”
 的幂等写法，兼容 Vastbase 对 `ON CONFLICT` 的支持差异。
 
-## 7. 等待 A 的输入（阻塞项）
+## 7. 双库联调前置条件（当前状态）
 
-1. Vastbase 连接信息：`VASTBASE_HOST/PORT/DATABASE/USER/PASSWORD`（可选 `VASTBASE_SCHEMA`）；
-2. 确认 `mes_process_curve_ref` 与 `mes_channel_bind_log` 的最终字段和唯一约束；
-3. 确认 `bind_id` 的生成规则与电芯复测流程；
-4. 提供 1 颗测试电芯 + 1 条绑定记录，用于联调登记/引用校验/删除保护；
-5. 若 A 的审计触发器依赖 `app.user_id`，登录模块就绪后由 B 在事务中设置。
+1. Vastbase 连接信息：**已配置并验证**（T06–T15 使用真实库完成）；
+2. `mes_process_curve_ref` 与 `mes_channel_bind_log` 字段/约束：**已按 A 的
+   `01_schema_fresh.sql` 联调通过**；
+3. `bind_id` 生成与复测规则：演示流程已验证；正式产线规则仍需 A 确认；
+4. 测试电芯 + 绑定记录：**已用于 T06–T15**，测试数据保留；
+5. `app.user_id` 审计身份：等登录模块就绪后由 B 在事务中设置（尚未接入）。
 
 ## 8. 与 C 的对接要点
 
@@ -311,6 +347,10 @@ B 不自行编造身份，也不向 Vastbase 写入任何数据。没有身份�
 支持 CSV / JSON / JSONL / 标准输入（`--identities -`）。重复的
 `(cell_code, process_type, bind_id)` 会自动去重；同键但批次/型号不一致会报错。
 
+基准复现文件：`backend/tests/testdata/identities_000007.json`（2 条身份，
+不含 `model_id`，命令需加 `--model-id MODEL-LFP-280A`）。该文件对应电芯
+`FC-BATCH-DEMO-001-000007` 的 `bind_id=400114/400149`。
+
 ### 9.2 生成命令
 
 ```powershell
@@ -319,12 +359,20 @@ $env:PYTHONPATH = "$PWD\backend"
 # dry-run：校验身份、读取启用模板、统计并预览，不写库
 .\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.json --limit 20
 
-# 实际写入（幂等；已存在的业务键跳过）
+# 实际写入（幂等；已存在的业务键跳过；默认自动登记引用）
 .\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.csv --apply
+
+# 只写 MongoDB，不登记引用
+.\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.csv --apply --skip-ref-registration
 
 # JSON 输出 / 指定种子
 .\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.jsonl --json
 .\.venv\Scripts\python.exe scripts\generate_curves.py --identities identities.json --seed 42 --apply
+
+# 18 条基准复现（2 条身份 × 10/8 工步）
+.\.venv\Scripts\python.exe scripts\generate_curves.py `
+    --identities backend\tests\testdata\identities_000007.json `
+    --model-id MODEL-LFP-280A --apply
 ```
 
 生成规则：
@@ -339,6 +387,10 @@ $env:PYTHONPATH = "$PWD\backend"
 输出包含：身份读取/去重/截断统计、使用的模板版本、已存在跳过数、
 待生成文档数、预计采样点、按工序分布，以及 dry-run 预览。
 
+`--apply` 默认对 created/updated/skipped 的有效文档批量登记引用；
+invalid/error 不登记；已存在文档也会补登记（用于补偿历史漏登记）。
+`--skip-ref-registration` 可关闭自动登记。
+
 ### 9.3 导入与校验
 
 ```powershell
@@ -346,15 +398,109 @@ $env:PYTHONPATH = "$PWD\backend"
 .\.venv\Scripts\python.exe scripts\import_curves.py --input curves.jsonl
 .\.venv\Scripts\python.exe scripts\import_curves.py --input curves.jsonl --apply
 
+# 只写 MongoDB，不登记引用
+.\.venv\Scripts\python.exe scripts\import_curves.py --input curves.jsonl --apply --skip-ref-registration
+
 # 只读校验集合（Schema、point_count/duration_s、业务键重复）
 .\.venv\Scripts\python.exe scripts\validate_curves.py --batch-no BATCH-001 --limit 5000
 ```
 
 `import_curves.py` 默认遇到非法文档时整体不写；`--skip-invalid` 可只导入合法部分；
-`--overwrite` 才会覆盖同业务键的采样点。`validate_curves.py` 不访问 Vastbase，
-双库一致性仍使用 `/api/curve-refs/integrity/{cell_code}`。
+`--overwrite` 才会覆盖同业务键的采样点；默认对 created/updated/skipped 自动登记引用。
+`validate_curves.py` 不访问 Vastbase，双库一致性可使用 `reconcile_curve_refs.py` 或
+`/api/curve-refs/integrity/{cell_code}`。
 
-### 9.4 当前阻塞
+### 9.5 双库 reconcile 工具
 
-真实造数需要 A 提供身份导出。当前只有测试夹具（`battery_mes_unittest`）验证了
-生成/写入/幂等链路，尚未向 `battery_mes` 写入任何曲线。
+```powershell
+# 默认只读：检查 missing_refs / dangling_refs / key_mismatch 与 Outbox
+.\.venv\Scripts\python.exe scripts
+econcile_curve_refs.py --batch-no BATCH-DEMO-001
+
+# JSON 输出
+.\.venv\Scripts\python.exe scripts
+econcile_curve_refs.py --cell-code FC-... --json
+
+# 显式补偿 missing_refs（不覆盖冲突）
+.\.venv\Scripts\python.exe scripts
+econcile_curve_refs.py --batch-no BATCH-DEMO-001 --apply
+```
+
+- 默认只读，不写 MongoDB/Vastbase/Outbox；
+- `--apply` 只补齐 missing_refs；dangling/key_mismatch 只报告，不自动删除或覆盖；
+- 复用 `BatchReferenceService`，逐条输出 registered/queued/error，并更新已有 Outbox 任务状态。
+
+### 9.4 当前数据与剩余工作
+
+已完成：使用 A 的演示绑定生成并登记了 18 条基准曲线，另有 T07/T12/T13/T15
+测试数据；当前业务库共 **22 条曲线 / 22 条引用**，其中 1 条归档，Outbox
+`pending=0 / failed=0`、另有 1 条 T14 的 `DONE` 历史任务。
+
+尚未完成：
+
+- 10 万级全量曲线造数（需要 A 的完整身份导出与容量评估）；
+- 生成/导入脚本与 reconcile 工具已接入；
+- AI 质量简报。
+
+## 10. A 业务查询补充（前端联调，2026-11-12）
+
+以下接口由 A 的 Service/路由实现，B 在联调文档中冻结契约：
+
+### 10.1 `GET /api/dashboard/summary?batch_no=`
+
+- `batch_no` 可选；不传为全局；不存在返回 404/4004。
+- 返回：`total_cells`、`inspected_count`、`qualified_count`、
+  `unqualified_count`、`qualified_rate_pct`、`defect_rate_pct`、
+  `grade_distribution{A,B,C,REJECT}`。
+- 口径：
+  - `total_cells` 来自 `mes_cell_instance`，包含未检测电芯；
+  - 合格率分母只使用 `qms_inspection_result.is_final=TRUE`；
+  - 未检测电芯不算不合格；无检测数据时 rates=0；
+  - 档位统计与 `v_batch_grade_summary` 的 A/B/C/REJECT 口径一致；
+  - PENDING 是分选前临时状态，不进入档位分布；最终检测若仍有 PENDING，
+    通过 `/api/inspections?allocated_grade=PENDING&is_final=true` 暴露异常；
+  - 合格率：A/B 为合格，C 降级、REJECT 报废；保留 `ROUND(...,2)`；
+  - A 已确认允许独立 SQL，但必须与 `v_batch_grade_summary` 一致；
+  - 不存在批次返回 404/4004。
+
+核心 SQL（完整版见 `docs/B_验收记录.md` §12）：
+
+```sql
+SELECT COUNT(*) AS inspected_count,
+       SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END) AS qualified_count,
+       SUM(CASE WHEN NOT i.is_qualified THEN 1 ELSE 0 END) AS unqualified_count,
+       SUM(CASE WHEN i.allocated_grade='A' THEN 1 ELSE 0 END) AS grade_a_count,
+       ...,
+       ROUND(100.0 * SUM(CASE WHEN i.is_qualified THEN 1 ELSE 0 END)
+             / NULLIF(COUNT(*),0), 2) AS qualified_rate_pct
+FROM mes_cell_instance c
+JOIN mes_production_order o ON o.order_id = c.order_id
+JOIN qms_inspection_result i
+  ON i.cell_code = c.cell_code AND i.is_final = TRUE
+[WHERE c.batch_no = %s]
+```
+
+### 10.2 `GET /api/inspections`
+
+参数：`batch_no, cell_code, allocated_grade, is_final, page, page_size`。
+多条件 AND；数据库 LIMIT/OFFSET 分页；返回
+`{total,page,page_size,pages,items}`。items 字段：
+`result_id,cell_code,batch_no,order_no,model_id,inspection_no,
+actual_capacity,ocv1_voltage,ocv2_voltage,acir_value,calculated_k_val,
+allocated_grade,is_qualified,disposal_action,is_final,rule_id,
+inspected_by,inspected_time`。
+
+索引：`idx_inspection_cell_time`、`idx_inspection_stats`、
+`idx_cell_batch_no`、`uq_cell_final_inspection`。不包含 Mongo points。
+
+### 10.3 `GET /api/orders`
+
+参数：`batch_no, order_status(CREATED/RELEASED/PROD/DONE), page, page_size`。
+返回：`order_id,order_no,batch_no,model_id,target_quantity,order_status,
+start_time,finish_time,created_at,cell_count,completed_quantity`。
+
+`completed_quantity` 不是原表字段，A 已确认按该工单
+`mes_cell_instance.current_step='SORTED'` 的电芯数派生；
+`cell_count` 为该工单已建电芯总数；`target_quantity` 为计划数量。
+批次不存在时返回空分页（HTTP 200）。
+`order_status` 暂不增加索引，A 已确认沿用现有 DDL。

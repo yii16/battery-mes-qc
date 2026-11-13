@@ -14,6 +14,7 @@ from app.schemas.curve import (
     CurveCreate,
     CurveUpdate
 )
+from app.services.batch_ref_service import BatchReferenceService
 from app.services.curve_ref_service import curve_ref_service
 from app.services.curve_service import CurveService
 
@@ -46,11 +47,105 @@ def create_curve(payload: CurveCreate, response: Response):
 
 
 @router.post("/curves/batch")
-def create_curves_batch(payload: CurveBatchCreate):
-    """批量幂等写入（造数/导入脚本使用），单次最多 500 条。"""
+def create_curves_batch(payload: CurveBatchCreate, response: Response):
+    """批量幂等写入，并按 register_refs 自动登记引用。
+
+    - MongoDB 成功即保留原有 created/updated/skipped/errors 字段；
+    - register_refs=true 时，仅对有效 mongo_doc_id 登记；
+    - 登记结果逐条合并到 items，并在 data.reference_registration 汇总；
+    - 有待补偿任务时返回 HTTP 202，否则 200。
+    """
 
     curves = [curve.model_dump() for curve in payload.curves]
     result = CurveService.bulk_upsert(curves, overwrite=payload.overwrite)
+
+    if not payload.register_refs:
+        result["reference_registration"] = {
+            "enabled": False,
+            "status": "disabled",
+            "total": 0,
+            "registered": 0,
+            "queued": 0,
+            "errors": 0,
+            "chunks": 0,
+            "items": []
+        }
+        for item in result.get("items", []):
+            item["reference_registration"] = {"status": "disabled"}
+        return success(result)
+
+    documents = []
+    origin_indices = []
+    for item in result.get("items", []):
+        index = item.get("index")
+        if item.get("action") not in ("created", "updated", "skipped"):
+            continue
+        if not item.get("mongo_doc_id"):
+            continue
+        if index is None or index >= len(curves):
+            continue
+
+        raw = curves[index]
+        documents.append({
+            "mongo_doc_id": item["mongo_doc_id"],
+            "cell_code": raw.get("cell_code"),
+            "batch_no": raw.get("batch_no"),
+            "bind_id": raw.get("bind_id"),
+            "process_type": raw.get("process_type"),
+            "step_no": raw.get("step_no"),
+            "step_name": raw.get("step_name")
+        })
+        origin_indices.append(index)
+
+    if documents:
+        registration = BatchReferenceService().register_documents(documents)
+        remapped = []
+        for reg_item in registration.get("items", []):
+            position = reg_item.get("index")
+            if isinstance(position, int) and 0 <= position < len(origin_indices):
+                reg_item = dict(reg_item)
+                reg_item["index"] = origin_indices[position]
+            remapped.append(reg_item)
+        registration["items"] = remapped
+        registration["enabled"] = True
+        if registration.get("queued", 0) > 0 and (
+            registration.get("registered", 0) > 0
+            or registration.get("errors", 0) > 0
+        ):
+            registration["status"] = "partial"
+        elif registration.get("queued", 0) > 0:
+            registration["status"] = "queued"
+        elif registration.get("errors", 0) > 0:
+            registration["status"] = "error"
+        else:
+            registration["status"] = "all_registered"
+    else:
+        registration = {
+            "enabled": True,
+            "status": "no_valid_documents",
+            "total": 0,
+            "registered": 0,
+            "queued": 0,
+            "errors": 0,
+            "chunks": 0,
+            "items": []
+        }
+
+    result["reference_registration"] = registration
+    reg_by_index = {
+        item["index"]: item for item in registration.get("items", [])
+    }
+    for item in result.get("items", []):
+        item["reference_registration"] = reg_by_index.get(
+            item.get("index"),
+            {
+                "status": "not_attempted",
+                "reason": "MongoDB 写入未成功，未登记引用"
+            }
+        )
+
+    if registration.get("queued", 0) > 0:
+        response.status_code = 202
     return success(result)
 
 

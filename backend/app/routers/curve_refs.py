@@ -8,11 +8,33 @@ from fastapi import APIRouter, Query, Response
 
 from app.core.errors import not_found
 from app.core.responses import success
-from app.schemas.curve import ReferenceRegistrationRequest
+from app.schemas.curve import (
+    ReferenceBatchRegistrationRequest,
+    ReferenceRegistrationRequest
+)
+from app.services.batch_ref_service import BatchReferenceService
 from app.services.curve_ref_service import curve_ref_service
 from app.services.outbox_service import OutboxService
 
 router = APIRouter(prefix="/api/curve-refs", tags=["双库联动"])
+
+
+@router.post("/batch", status_code=202)
+def register_batch(
+    payload: ReferenceBatchRegistrationRequest,
+    response: Response
+):
+    """按 MongoDB 文档 ID 批量登记引用。
+
+    - 全部成功：HTTP 200；
+    - 有 queued（进入 outbox）：HTTP 202；
+    - 部分失败仍返回逐条 items，不丢失成功项。
+    """
+
+    result = BatchReferenceService().register_by_ids(payload.mongo_doc_ids)
+    if result.get("queued", 0) == 0:
+        response.status_code = 200
+    return success(result)
 
 
 @router.post("", status_code=202)

@@ -1,0 +1,37 @@
+{
+  "_id": "（正式文档由 B 环境导出；本样例为结构说明）",
+  "cell_code": "FC-BATCH-DEMO-001-000001",
+  "batch_no": "BATCH-DEMO-001",
+  "process_type": "FORMATION",
+  "step_no": 1,
+  "step_name": "CC-恒流充电",
+  "bind_id": 1,
+  "sampling_interval_ms": 1000,
+  "unit": {
+    "voltage": "V",
+    "current": "A",
+    "temperature": "C",
+    "elapsed": "s"
+  },
+  "points": [
+    {
+      "elapsed_s": 0,
+      "voltage_v": 3.1,
+      "current_a": 12.5,
+      "temperature_c": 25.1
+    },
+    {
+      "elapsed_s": 1,
+      "voltage_v": 3.118,
+      "current_a": 12.5,
+      "temperature_c": 25.4
+    },
+    {
+      "elapsed_s": 2,
+      "voltage_v": 3.133,
+      "current_a": 12.5,
+      "temperature_c": 25.4
+    }
+  ],
+  "created_at": "2026-11-12T00:00:00Z"
+}

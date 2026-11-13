@@ -10,6 +10,12 @@ from app.services.dashboard_service import DashboardService
 router = APIRouter(prefix="/api/dashboard", tags=["统计看板"])
 
 
+@router.get("/summary")
+def summary(batch_no: Optional[str] = Query(default=None, max_length=64)):
+    """全局/批次 KPI：电芯数、检测数、合格率、不良率、档位分布。"""
+    return success(DashboardService.summary(batch_no))
+
+
 @router.get("/daily")
 def daily(limit: int = Query(default=60, ge=1, le=365)):
     """日 × 档位产量汇总（来源：v_daily_production_summary）。"""

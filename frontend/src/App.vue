@@ -17,9 +17,10 @@ const errorMsg = ref('')
 
 // ================= 新增：分页状态 =================
 const currentPage = ref(1)
-const pageSize = ref(5) // 每页显示 5 条
+const pageSize = ref(5)
 const totalItems = ref(0)
 const totalPages = ref(0)
+const selectedGrade = ref('')
 
 // ================= 核心数据请求 =================
 async function fetchData() {
@@ -40,9 +41,15 @@ async function fetchData() {
     ]
 
     // 2. 获取明细数据（带分页参数）
-    const inspections = await http.get('/inspections', { 
-      params: { page: currentPage.value, page_size: pageSize.value } 
-    })
+    
+    const params = { 
+      page: currentPage.value, 
+      page_size: pageSize.value 
+    }
+    if (selectedGrade.value) {
+      params.allocated_grade = selectedGrade.value
+    }
+    const inspections = await http.get('/inspections', { params })
     
     // 更新分页信息
     totalItems.value = inspections.total || 0
@@ -71,6 +78,12 @@ function changePage(delta) {
     currentPage.value = newPage
     fetchData() // 重新请求数据
   }
+}
+
+// 新增：下拉框改变时触发
+function handleGradeChange() {
+  currentPage.value = 1 // 切换条件时，强制回到第一页
+  fetchData()           // 重新拉取数据
 }
 
 // 后续 ECharts 逻辑不变
@@ -184,10 +197,20 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="panel">
-        <div class="panel-header">
+                <div class="panel-header">
           <h2>电芯分选结果明细</h2>
-          <span class="panel-description">共 {{ totalItems }} 条记录</span>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <select v-model="selectedGrade" @change="handleGradeChange" class="grade-select">
+              <option value="">全部档位</option>
+              <option value="A">仅看 A级</option>
+              <option value="B">仅看 B级</option>
+              <option value="C">仅看 C级</option>
+              <option value="REJECT">仅看 废品</option>
+            </select>
+            <span class="panel-description">共 {{ totalItems }} 条记录</span>
+          </div>
         </div>
+
         <div class="table-wrapper">
           <table>
             <thead>
@@ -262,6 +285,21 @@ th { background: #f9fafb; color: #4b5563; font-weight: 600; }
 .cell-code { font-family: Consolas, 'Courier New', monospace; }
 .grade-text { font-weight: 700; }
 .table-empty { padding: 40px 12px; color: #6b7280; text-align: center; }
+
+/* ================= 新增：下拉框样式 ================= */
+.grade-select {
+  padding: 6px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  background-color: #fff;
+  color: #374151;
+  font-size: 14px;
+  cursor: pointer;
+  outline: none;
+}
+.grade-select:focus {
+  border-color: #3b82f6;
+}
 
 /* ================= 新增：分页样式 ================= */
 .pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid #f3f4f6; }

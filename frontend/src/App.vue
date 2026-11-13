@@ -3,19 +3,14 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import * as echarts from 'echarts'
 import { http } from './api/http'
 
-// 初始数据全空
 const dashboardData = ref({
-  totalOutput: 0,
-  passRate: 0,
-  defectRate: 0,
-  grades: [],
-  results: []
+  totalOutput: 0, passRate: 0, defectRate: 0, grades: [], results: []
 })
 
-const loading = ref(true)
+const loading = ref(true) // 仅用于首次进入页面的加载
 const errorMsg = ref('')
 
-// ================= 新增：分页状态 =================
+// 分页和筛选状态
 const currentPage = ref(1)
 const pageSize = ref(5)
 const totalItems = ref(0)
@@ -24,38 +19,35 @@ const selectedGrade = ref('')
 
 // ================= 核心数据请求 =================
 async function fetchData() {
-  loading.value = true
-  errorMsg.value = ''
+  // 如果是翻页或筛选，不把整个页面干掉，只标记表格在加载（这里为了简单，直接请求，不改变全局 loading）
   try {
-    // 1. 获取汇总数据（不分页）
-    const summary = await http.get('/dashboard/summary')
-    const dist = summary.grade_distribution || {}
-    dashboardData.value.totalOutput = summary.inspected_count || 0
-    dashboardData.value.passRate = summary.qualified_rate_pct || 0
-    dashboardData.value.defectRate = summary.defect_rate_pct || 0
-    dashboardData.value.grades = [
-      { name: 'A级', value: dist.A || 0 },
-      { name: 'B级', value: dist.B || 0 },
-      { name: 'C级', value: dist.C || 0 },
-      { name: '废品', value: dist.REJECT || 0 }
-    ]
+    // 1. 获取汇总数据（饼图数据，只在首次加载或有必要时更新）
+    if (loading.value || dashboardData.value.totalOutput === 0) {
+      const summary = await http.get('/dashboard/summary')
+      const dist = summary.grade_distribution || {}
+      dashboardData.value.totalOutput = summary.inspected_count || 0
+      dashboardData.value.passRate = summary.qualified_rate_pct || 0
+      dashboardData.value.defectRate = summary.defect_rate_pct || 0
+      dashboardData.value.grades = [
+        { name: 'A级', value: dist.A || 0 },
+        { name: 'B级', value: dist.B || 0 },
+        { name: 'C级', value: dist.C || 0 },
+        { name: '废品', value: dist.REJECT || 0 }
+      ]
+    }
 
-    // 2. 获取明细数据（带分页参数）
-    
+    // 2. 获取明细数据（带筛选和分页）
     const params = { 
       page: currentPage.value, 
-      page_size: pageSize.value 
+      page_size: pageSize.value,
+      is_final: true  // 核心：只查最终检测记录，与顶部KPI口径完全对齐
     }
-    if (selectedGrade.value) {
-      params.allocated_grade = selectedGrade.value
-    }
+    if (selectedGrade.value) params.allocated_grade = selectedGrade.value
+    
     const inspections = await http.get('/inspections', { params })
     
-    // 更新分页信息
     totalItems.value = inspections.total || 0
     totalPages.value = inspections.pages || 0
-    
-    // 更新表格数据
     dashboardData.value.results = (inspections.items || []).map(item => ({
       cellCode: item.cell_code,
       capacity: (item.actual_capacity * 1000).toFixed(1),
@@ -65,31 +57,31 @@ async function fetchData() {
 
   } catch (error) {
     console.error(error)
-    errorMsg.value = '获取数据失败：' + error.message
+    if (loading.value) errorMsg.value = '获取数据失败：' + error.message
   } finally {
     loading.value = false
+    // 【关键修复】：不管怎么切，只要 DOM 重新渲染完毕，就重新初始化图表
+    nextTick(() => {
+      renderChart()
+    })
   }
 }
 
-// ================= 分页按钮点击事件 =================
 function changePage(delta) {
   const newPage = currentPage.value + delta
   if (newPage >= 1 && newPage <= totalPages.value) {
     currentPage.value = newPage
-    fetchData() // 重新请求数据
+    fetchData()
   }
 }
 
-// 新增：下拉框改变时触发
 function handleGradeChange() {
-  currentPage.value = 1 // 切换条件时，强制回到第一页
-  fetchData()           // 重新拉取数据
+  currentPage.value = 1
+  fetchData()
 }
 
-// 后续 ECharts 逻辑不变
-const gradeColors = {
-  'A级': '#10b981', 'B级': '#3b82f6', 'C级': '#f59e0b', '废品': '#ef4444'
-}
+// ================= ECharts 逻辑 =================
+const gradeColors = { 'A级': '#10b981', 'B级': '#3b82f6', 'C级': '#f59e0b', '废品': '#ef4444' }
 const chartRef = ref(null)
 let chart = null
 let resizeObserver = null
@@ -97,15 +89,17 @@ let resizeObserver = null
 const hasChartData = computed(() => dashboardData.value.totalOutput > 0)
 const integerFormatter = new Intl.NumberFormat('zh-CN')
 function formatPercent(value) {
-  if (value === null || typeof value !== 'number') return '—'
-  return value.toFixed(1) + '%'
+  return (value === null || typeof value !== 'number') ? '—' : value.toFixed(1) + '%'
 }
-function getGradeColor(grade) {
-  return gradeColors[grade] ?? '#6b7280'
-}
+function getGradeColor(grade) { return gradeColors[grade] ?? '#6b7280' }
 
-function updateChart() {
-  if (!chart) return
+// 【关键修复】：统一的图表渲染函数，每次数据变化都会调用
+function renderChart() {
+  if (!chartRef.value) return
+  // 如果之前有实例，先销毁（防止内存泄漏和重叠）
+  if (chart) chart.dispose()
+  
+  chart = echarts.init(chartRef.value)
   chart.setOption({
     tooltip: { trigger: 'item', formatter: '{b}<br/>{c} 个（{d}%）', confine: true },
     legend: { type: 'scroll', bottom: 0, left: 'center' },
@@ -124,27 +118,16 @@ function updateChart() {
       }))
     }]
   })
-}
 
-function resizeChart() { chart?.resize() }
+  if (typeof ResizeObserver !== 'undefined' && !resizeObserver) {
+    resizeObserver = new ResizeObserver(() => chart?.resize())
+    resizeObserver.observe(chartRef.value)
+  }
+}
 
 onMounted(async () => {
   await fetchData()
-  nextTick(() => {
-    setTimeout(() => {
-      if (chartRef.value) {
-        chart = echarts.init(chartRef.value)
-        if (typeof ResizeObserver !== 'undefined') {
-          resizeObserver = new ResizeObserver(resizeChart)
-          resizeObserver.observe(chartRef.value)
-        }
-        updateChart()
-      }
-    }, 100)
-  })
 })
-
-watch(() => dashboardData.value.grades, updateChart, { deep: true })
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
@@ -155,8 +138,8 @@ onBeforeUnmount(() => {
 
 <template>
   <main class="dashboard-page">
-    <div v-if="loading && currentPage === 1" style="text-align:center; padding: 100px; font-size: 20px; color: #666;">
-      正在加载真实数据...
+    <div v-if="loading" style="text-align:center; padding: 100px; font-size: 20px; color: #666;">
+      正在从后端加载真实数据...
     </div>
     
     <div v-else-if="errorMsg" style="text-align:center; padding: 100px; font-size: 20px; color: red;">
@@ -165,6 +148,7 @@ onBeforeUnmount(() => {
       <button @click="fetchData" style="padding: 8px 16px; cursor: pointer;">重试</button>
     </div>
 
+    <!-- 注意：当 loading 变 false 时，这个 v-else 的 DOM 会被渲染，紧接着 fetchData 里的 nextTick 会重新画图 -->
     <div v-else class="dashboard-content">
       <header class="page-header">
         <div>
@@ -197,8 +181,8 @@ onBeforeUnmount(() => {
       </section>
 
       <section class="panel">
-                <div class="panel-header">
-          <h2>电芯分选结果明细</h2>
+        <div class="panel-header">
+          <h2>电芯分选结果明细(最终定档)</h2>
           <div style="display: flex; align-items: center; gap: 12px;">
             <select v-model="selectedGrade" @change="handleGradeChange" class="grade-select">
               <option value="">全部档位</option>
@@ -210,7 +194,7 @@ onBeforeUnmount(() => {
             <span class="panel-description">共 {{ totalItems }} 条记录</span>
           </div>
         </div>
-
+        
         <div class="table-wrapper">
           <table>
             <thead>
@@ -235,7 +219,6 @@ onBeforeUnmount(() => {
           </table>
         </div>
         
-        <!-- ================= 新增：分页控制器 ================= -->
         <div class="pagination">
           <span class="page-info">第 {{ currentPage }} 页 / 共 {{ totalPages }} 页</span>
           <div class="page-buttons">
@@ -243,7 +226,6 @@ onBeforeUnmount(() => {
             <button @click="changePage(1)" :disabled="currentPage === totalPages" class="page-btn">下一页</button>
           </div>
         </div>
-
       </section>
     </div>
   </main>
@@ -286,22 +268,9 @@ th { background: #f9fafb; color: #4b5563; font-weight: 600; }
 .grade-text { font-weight: 700; }
 .table-empty { padding: 40px 12px; color: #6b7280; text-align: center; }
 
-/* ================= 新增：下拉框样式 ================= */
-.grade-select {
-  padding: 6px 12px;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
-  background-color: #fff;
-  color: #374151;
-  font-size: 14px;
-  cursor: pointer;
-  outline: none;
-}
-.grade-select:focus {
-  border-color: #3b82f6;
-}
+.grade-select { padding: 6px 12px; border: 1px solid #d1d5db; border-radius: 6px; background-color: #fff; color: #374151; font-size: 14px; cursor: pointer; outline: none; }
+.grade-select:focus { border-color: #3b82f6; }
 
-/* ================= 新增：分页样式 ================= */
 .pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid #f3f4f6; }
 .page-info { color: #6b7280; font-size: 14px; }
 .page-buttons { display: flex; gap: 8px; }

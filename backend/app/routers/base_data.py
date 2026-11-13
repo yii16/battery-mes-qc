@@ -44,20 +44,20 @@ def get_model(model_id: str):
 def create_model(payload: ModelCreate,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """新增型号；唯一键冲突返回 4009。"""
-    return success(BaseDataService.create_model(payload.model_dump()))
+    return success(BaseDataService.create_model(payload.model_dump(), x_user_id))
 
 
 @router.put("/models/{model_id}")
 def update_model(model_id: str, payload: ModelUpdate,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
-    return success(BaseDataService.update_model(model_id, payload.model_dump(exclude_none=True)))
+    return success(BaseDataService.update_model(model_id, payload.model_dump(exclude_none=True), x_user_id))
 
 
 @router.delete("/models/{model_id}")
 def delete_model(model_id: str,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """删除型号；被规则/批次引用时返回 4006。"""
-    return success(BaseDataService.delete_model(model_id))
+    return success(BaseDataService.delete_model(model_id, x_user_id))
 
 
 # ---------------------------------------------------------------------------
@@ -81,21 +81,21 @@ def get_rule(rule_id: str):
 def create_rule(payload: RuleCreate,
                 x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """新增规则；每型号每档位唯一，冲突返回 4009。"""
-    return success(BaseDataService.create_rule(payload.model_dump()))
+    return success(BaseDataService.create_rule(payload.model_dump(), x_user_id))
 
 
 @router.put("/rules/{rule_id}")
 def update_rule(rule_id: str, payload: RuleUpdate,
                 x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """修改规则阈值/优先级/启用状态；规则变更将写入审计日志。"""
-    return success(BaseDataService.update_rule(rule_id, payload.model_dump(exclude_none=True)))
+    return success(BaseDataService.update_rule(rule_id, payload.model_dump(exclude_none=True), x_user_id))
 
 
 @router.delete("/rules/{rule_id}")
 def delete_rule(rule_id: str,
                 x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """删除规则；已被检测记录引用时返回 4006（建议改用停用）。"""
-    return success(BaseDataService.delete_rule(rule_id))
+    return success(BaseDataService.delete_rule(rule_id, x_user_id))
 
 
 # ---------------------------------------------------------------------------
@@ -117,20 +117,20 @@ def get_batch(batch_no: str):
 @router.post("/batches", status_code=201)
 def create_batch(payload: BatchCreate,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
-    return success(BaseDataService.create_batch(payload.model_dump()))
+    return success(BaseDataService.create_batch(payload.model_dump(), x_user_id))
 
 
 @router.put("/batches/{batch_no}")
 def update_batch(batch_no: str, payload: BatchUpdate,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
-    return success(BaseDataService.update_batch(batch_no, payload.model_dump(exclude_none=True)))
+    return success(BaseDataService.update_batch(batch_no, payload.model_dump(exclude_none=True), x_user_id))
 
 
 @router.delete("/batches/{batch_no}")
 def delete_batch(batch_no: str,
                  x_user_id: Optional[str] = Header(default=None, alias="X-User-Id")):
     """删除批次；批次下仍有工单时返回 4006。"""
-    return success(BaseDataService.delete_batch(batch_no))
+    return success(BaseDataService.delete_batch(batch_no, x_user_id))
 
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,3 @@
+﻿model_id,model_name,nominal_capacity,nominal_voltage,charge_cutoff_voltage,discharge_cutoff_volt,max_acir_threshold,created_at
+MODEL-LFP-280A,磷酸铁锂方形电芯280Ah,280,3.2,3.65,2.5,0.3,2026-11-09T22:51:40.084912+08:00
+MODEL-NCM-12B,三元方形铝壳12Ah,12,3.7,4.2,3,3.5,2026-11-10T20:10:16.369535+08:00

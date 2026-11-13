@@ -24,3 +24,4 @@ dist/
 .vscode/
 .idea/
 *.swp
+!data/samples/*.csv

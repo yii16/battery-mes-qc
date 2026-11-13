@@ -61,9 +61,11 @@ def _update_row(
     data: Dict[str, Any],
     key_column: str,
     key_value: Any,
-    not_found_msg: str
+    not_found_msg: str,
+    user_id: Optional[str] = None
 ) -> Dict[str, Any]:
-    """白名单构造 UPDATE ... RETURNING *；没有任何可更新字段时报 400。"""
+    """白名单构造 UPDATE ... RETURNING *；没有任何可更新字段时报 400。
+    经 vastbase.transaction(user_id) 执行，写入 app.user_id 供审计触发器记录。"""
 
     sets, params = [], []
     for column in allowed_fields:
@@ -77,7 +79,9 @@ def _update_row(
     sql = "UPDATE %s SET %s WHERE %s = %%s RETURNING *" % (
         table, ", ".join(sets), key_column
     )
-    row = vastbase.query_one(sql, params)
+    with vastbase.transaction(user_id=user_id) as cursor:
+        cursor.execute(sql, params)
+        row = cursor.fetchone()
     if row is None:
         raise not_found(not_found_msg)
     return row
@@ -108,34 +112,35 @@ class BaseDataService:
         return row
 
     @staticmethod
-    def create_model(data: Dict[str, Any]):
+    def create_model(data: Dict[str, Any], user_id: Optional[str] = None):
         if vastbase.query_one(
             "SELECT 1 FROM base_cell_model WHERE model_id = %s",
             (data["model_id"],)
         ):
             raise conflict("型号已存在：%s" % data["model_id"])
         try:
-            return vastbase.query_one(
+            with vastbase.transaction(user_id=user_id) as cursor:
+                cursor.execute(
                 """INSERT INTO base_cell_model
                    (model_id, model_name, nominal_capacity, nominal_voltage,
                     charge_cutoff_voltage, discharge_cutoff_volt, max_acir_threshold)
                    VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                 (data["model_id"], data["model_name"], data["nominal_capacity"],
                  data["nominal_voltage"], data["charge_cutoff_voltage"],
-                 data["discharge_cutoff_volt"], data["max_acir_threshold"])
-            )
+                 data["discharge_cutoff_volt"], data["max_acir_threshold"]))
+                return cursor.fetchone()
         except pg_errors.Error as exc:
             raise _translate(exc)
 
     @staticmethod
-    def update_model(model_id: str, data: Dict[str, Any]):
+    def update_model(model_id: str, data: Dict[str, Any], user_id: Optional[str] = None):
         return _update_row(
             "base_cell_model", _MODEL_FIELDS, data,
-            "model_id", model_id, "型号不存在：%s" % model_id
+            "model_id", model_id, "型号不存在：%s" % model_id, user_id
         )
 
     @staticmethod
-    def delete_model(model_id: str):
+    def delete_model(model_id: str, user_id: Optional[str] = None):
         BaseDataService.get_model(model_id)
         used_by_rule = vastbase.query_one(
             "SELECT COUNT(*) AS c FROM qms_sorting_rule WHERE model_id = %s",
@@ -150,9 +155,9 @@ class BaseDataService:
                 "型号被引用，禁止删除（规则 %s 条、批次 %s 条）"
                 % (used_by_rule, used_by_batch)
             )
-        vastbase.execute(
-            "DELETE FROM base_cell_model WHERE model_id = %s", (model_id,)
-        )
+        with vastbase.transaction(user_id=user_id) as cursor:
+            cursor.execute(
+                "DELETE FROM base_cell_model WHERE model_id = %s", (model_id,))
         return {"model_id": model_id, "deleted": True}
 
     # ------------------------------------------------------------------
@@ -185,7 +190,7 @@ class BaseDataService:
         return row
 
     @staticmethod
-    def create_rule(data: Dict[str, Any]):
+    def create_rule(data: Dict[str, Any], user_id: Optional[str] = None):
         BaseDataService.get_model(data["model_id"])  # 404 型号不存在
         if vastbase.query_one(
             "SELECT 1 FROM qms_sorting_rule WHERE rule_id = %s", (data["rule_id"],)
@@ -211,23 +216,25 @@ class BaseDataService:
             vals += [data["effective_to"]]
         placeholders = ", ".join(["%s"] * len(cols))
         try:
-            return vastbase.query_one(
-                "INSERT INTO qms_sorting_rule (%s) VALUES (%s) RETURNING *"
-                % (", ".join(cols), placeholders),
-                vals
-            )
+            with vastbase.transaction(user_id=user_id) as cursor:
+                cursor.execute(
+                    "INSERT INTO qms_sorting_rule (%s) VALUES (%s) RETURNING *"
+                    % (", ".join(cols), placeholders),
+                    vals
+                )
+                return cursor.fetchone()
         except pg_errors.Error as exc:
             raise _translate(exc)
 
     @staticmethod
-    def update_rule(rule_id: str, data: Dict[str, Any]):
+    def update_rule(rule_id: str, data: Dict[str, Any], user_id: Optional[str] = None):
         return _update_row(
             "qms_sorting_rule", _RULE_FIELDS, data,
-            "rule_id", rule_id, "分选规则不存在：%s" % rule_id
+            "rule_id", rule_id, "分选规则不存在：%s" % rule_id, user_id
         )
 
     @staticmethod
-    def delete_rule(rule_id: str):
+    def delete_rule(rule_id: str, user_id: Optional[str] = None):
         BaseDataService.get_rule(rule_id)
         used = vastbase.query_one(
             "SELECT COUNT(*) AS c FROM qms_inspection_result WHERE rule_id = %s",
@@ -235,9 +242,9 @@ class BaseDataService:
         )["c"]
         if used:
             raise referenced("规则已被 %s 条检测记录引用，禁止删除（可改为停用）" % used)
-        vastbase.execute(
-            "DELETE FROM qms_sorting_rule WHERE rule_id = %s", (rule_id,)
-        )
+        with vastbase.transaction(user_id=user_id) as cursor:
+            cursor.execute(
+                "DELETE FROM qms_sorting_rule WHERE rule_id = %s", (rule_id,))
         return {"rule_id": rule_id, "deleted": True}
 
     # ------------------------------------------------------------------
@@ -264,7 +271,7 @@ class BaseDataService:
         return row
 
     @staticmethod
-    def create_batch(data: Dict[str, Any]):
+    def create_batch(data: Dict[str, Any], user_id: Optional[str] = None):
         BaseDataService.get_model(data["model_id"])  # 404 型号不存在
         if vastbase.query_one(
             "SELECT 1 FROM mes_production_batch WHERE batch_no = %s",
@@ -272,25 +279,26 @@ class BaseDataService:
         ):
             raise conflict("批次已存在：%s" % data["batch_no"])
         try:
-            return vastbase.query_one(
+            with vastbase.transaction(user_id=user_id) as cursor:
+                cursor.execute(
                 """INSERT INTO mes_production_batch
                    (batch_no, model_id, planned_quantity, planned_start_time)
                    VALUES (%s,%s,%s,%s) RETURNING *""",
                 (data["batch_no"], data["model_id"],
-                 data["planned_quantity"], data.get("planned_start_time"))
-            )
+                 data["planned_quantity"], data.get("planned_start_time")))
+                return cursor.fetchone()
         except pg_errors.Error as exc:
             raise _translate(exc)
 
     @staticmethod
-    def update_batch(batch_no: str, data: Dict[str, Any]):
+    def update_batch(batch_no: str, data: Dict[str, Any], user_id: Optional[str] = None):
         return _update_row(
             "mes_production_batch", _BATCH_FIELDS, data,
-            "batch_no", batch_no, "批次不存在：%s" % batch_no
+            "batch_no", batch_no, "批次不存在：%s" % batch_no, user_id
         )
 
     @staticmethod
-    def delete_batch(batch_no: str):
+    def delete_batch(batch_no: str, user_id: Optional[str] = None):
         BaseDataService.get_batch(batch_no)
         used = vastbase.query_one(
             "SELECT COUNT(*) AS c FROM mes_production_order WHERE batch_no = %s",
@@ -298,9 +306,9 @@ class BaseDataService:
         )["c"]
         if used:
             raise referenced("批次下仍有 %s 张工单，禁止删除" % used)
-        vastbase.execute(
-            "DELETE FROM mes_production_batch WHERE batch_no = %s", (batch_no,)
-        )
+        with vastbase.transaction(user_id=user_id) as cursor:
+            cursor.execute(
+                "DELETE FROM mes_production_batch WHERE batch_no = %s", (batch_no,))
         return {"batch_no": batch_no, "deleted": True}
 
     # ------------------------------------------------------------------

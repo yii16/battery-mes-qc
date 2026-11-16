@@ -3,7 +3,7 @@
 | 项 | 内容 |
 |---|---|
 | 适用接口 | `/api/dashboard/summary`、`/api/inspections`、`/api/orders` |
-| 当前状态 | **仅完成代码/DDL/索引静态审查，未连接共享真库** |
+| 当前状态 | **A 已于 2026-11-13 执行 T1–T7 只读验收并通过（见 A 报告）；B 未自行执行写测试** |
 | 执行前提 | 需单独授权；只执行 SELECT / EXPLAIN，不执行 INSERT/UPDATE/DELETE/DDL |
 | 目标库 | Vastbase G100（项目记录的兼容版本为 PostgreSQL 9.2.4） |
 
@@ -233,9 +233,29 @@ SELECT /* orders 列表 SQL */;
    完整 SQL 已记录在 `docs/B_验收记录.md` §12。
 7. `order_status` 暂不增加索引，不修改 DDL/数据字典。
 
-## 8. 当前结论
+## 8. A T1–T7 执行结果（2026-11-13，A 执行）
+
+| 项 | 实测 |
+|---|---|
+| total_cells / inspected_count | 100000 / 100000 |
+| A/B/C/REJECT | 48111 / 48869 / 670 / 2350 |
+| 合格 / 不合格 | 96980 / 3020 |
+| 合格率 | 96.98% |
+| PENDING | 最终检测无 PENDING |
+| summary vs 视图 | 逐字段一致 |
+| inspections | 修复 BUG-06 后 total=100001；复测电芯 2 条；REJECT 2350；假批次空分页 |
+| orders | MO-DEMO-001 cell_count=100000、completed=100000；假批次空分页 |
+| EXPLAIN | summary 190.8ms、inspections 181.0ms、orders 93.4ms |
+| T7 | 只读，前后表行数一致 |
+
+BUG-06：inspections 原 `c.model_id` 改为 `o.model_id`，A 修复并复验；
+B 已补静态测试 `test_inspections_uses_order_model_id` 与 opt-in
+`test_vastbase_schema.py`（3 项只读，已执行通过）。
+
+## 9. 当前结论
 
 - SQL 静态兼容性：通过；
-- 统计口径：A 已确认，代码与 `v_batch_grade_summary` 口径一致；
-- 真库验证：**未执行**，等待单独授权；
-- 前端可先用当前契约联调；A 授权后按本清单执行只读对账。
+- A 真库只读验收 T1–T7：通过（A 报告）；
+- 统计口径：与 `v_batch_grade_summary` 一致；
+- B 的 Fake/静态测试不等于真库测试；A 8 项写入类真库测试仍默认 skip；
+- 未执行 100k 曲线造数或共享库写入。

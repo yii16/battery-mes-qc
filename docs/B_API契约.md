@@ -3,7 +3,7 @@
 > 维护人：B。字段、路径、单位、枚举变更必须先通知 A、C 再改。
 > 当前状态：B 阶段核心模块已完成；T06–T15 双库联动验收通过，
 > 详见 `docs/B_双数据库联动测试记录.md`。
-> 自动化：B 侧 130 项 unittest，A 侧 8 项真库测试（默认 skip）；AI 尚未完成。
+> 自动化：B 侧 131 项 unittest；A 侧 11 项 opt-in 测试默认 skip（8 写入类 + 3 只读 Schema）；AI 尚未完成。
 
 ## 1. 启动
 
@@ -461,7 +461,11 @@ econcile_curve_refs.py --batch-no BATCH-DEMO-001 --apply
     通过 `/api/inspections?allocated_grade=PENDING&is_final=true` 暴露异常；
   - 合格率：A/B 为合格，C 降级、REJECT 报废；保留 `ROUND(...,2)`；
   - A 已确认允许独立 SQL，但必须与 `v_batch_grade_summary` 一致；
-  - 不存在批次返回 404/4004。
+  - 不存在批次返回 404/4004；
+  - A 已于 2026-11-13 执行 T1–T7 真库只读验收并通过；
+    实测 A=48111/B=48869/C=670/REJECT=2350、合格 96980/100000=96.98%，
+    最终检测无 PENDING；
+  - BUG-06（inspections 误用 `c.model_id`）已由 A 修复为 `o.model_id` 并复验。
 
 核心 SQL（完整版见 `docs/B_验收记录.md` §12）：
 

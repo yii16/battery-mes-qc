@@ -62,10 +62,10 @@ $env:PYTHONPATH = "$PWD\backend"
 .\.venv\Scripts\python.exe -m unittest discover -s backend/tests -t backend -v
 ```
 
-结果：**B 侧 130 项 unittest 通过**（2026-11-12，唯一测试库
-`battery_mes_unittest_<uuid>`）。当前完整 `discover` 为 **138 项**
-（B 130 + A 的 `test_vastbase_api.py` 8 项真库测试）；A 的 8 项默认 skip，
-需显式 `RUN_VASTBASE_TESTS=1` 才执行。测试库结束后自动删除，不污染 `battery_mes`。
+结果：**B 侧 131 项 unittest 通过**（2026-11-14，唯一测试库
+`battery_mes_unittest_<uuid>`）。当前完整 `discover` 为 **142 项**
+（B 131 + A 的 `test_vastbase_api.py` 8 项 + `test_vastbase_schema.py` 3 项）；
+A 的 11 项默认 skip，需显式 `RUN_VASTBASE_TESTS=1` 才执行。测试库结束后自动删除，不污染 `battery_mes`。
 
 覆盖内容：
 
@@ -122,7 +122,7 @@ backend/app/routers/curves.py        曲线接口
 backend/app/routers/templates.py     模板接口
 backend/app/routers/curve_refs.py    双库联动接口
 backend/app/main.py                  路由注册、生命周期、异常处理
-backend/tests/*                      130 项测试（B 侧；含看板/明细/工单查询测试）
+backend/tests/*                      131 项测试（B 侧；含 BUG-06 静态回归）
 scripts/curve_data.py                身份解析、曲线模拟、文件解析、文档校验
 scripts/generate_curves.py           曲线生成器（身份驱动，dry-run/apply）
 scripts/import_curves.py             曲线文件幂等导入
@@ -152,7 +152,7 @@ docs/B_双数据库联动测试记录.md        T06–T15 手工验收记录与�
 | 曲线生成/导入/校验脚本 | 已完成 | 生成/导入/校验脚本已在测试库验证 |
 | 曲线真实造数 | 部分完成 | 已用 A 的演示绑定生成 18 条基准；10 万级全量待身份导出 |
 | 批量接口/脚本自动登记 | 已完成 | HTTP API、生成/导入脚本、reconcile 工具均已接入 |
-| 完整 138 项测试复跑 | 已完成 | B 130 通过；A 的 8 项真库测试默认 skip |
+| 完整 142 项测试复跑 | 已完成 | B 131 通过；A 的 11 项 opt-in 默认 skip |
 | AI 质量简报 | 未开始 | `/api/ai/quality-report`、`ai_briefings` 尚未实现 |
 
 ## 7. 第三阶段：工艺模板模拟数据生成（2026-11-10）
@@ -365,7 +365,7 @@ OK
 - T06–T15 手工验收全部通过，详见 `docs/B_双数据库联动测试记录.md`；
 - 批量 HTTP API、`generate_curves.py`、`import_curves.py` 均已接入自动登记；
 - reconcile 工具已提供，默认只读，`--apply` 才补偿；
-- 完整 138 项测试（B 130 + A 8）中 A 的 8 项默认 skip；
+- 完整 142 项测试（B 131 + A 11）中 A 的 11 项 opt-in 默认 skip；
 - AI 质量简报尚未实现。
 
 ## 10. T06–T15 双库联动验收摘要（2026-11-12）
@@ -397,20 +397,23 @@ OK
 | `GET /api/inspections` | 分选/检测明细分页，多条件筛选 |
 | `GET /api/orders` | 工单分页，含 cell_count 与派生 completed_quantity |
 
-测试：`test_business_query_service.py` 14 项 + `test_business_query_api.py` 8 项，
-全部使用 Fake Vastbase/Service，不访问共享真库。
+测试：`test_business_query_service.py` 15 项 + `test_business_query_api.py` 8 项，
+全部使用 Fake Vastbase/Service，不访问共享真库；
+另有 `test_vastbase_schema.py` 3 项真库 Schema 只读测试，默认 skip。
 
-完整回归：
+最新完整回归（设置 15s Atlas 选主超时）：
 
 ```
-Ran 138 tests in 315.016s
-OK (skipped=8)
+Ran 142 tests in 250.004s
+OK (skipped=11)
 ```
 
-- B 侧 130 项通过；
-- A 的 8 项真库测试默认 skip；
-- 三个接口的真实 SQL 仍需 A 侧真库 opt-in 验证；
-只读 SQL 与对比清单见 `docs/B_新增接口真库只读验证清单.md`。
+- B 侧 131 项通过；
+- A 的 11 项 opt-in 测试默认 skip（8 项写入类 + 3 项只读 Schema）；
+- 3 项 Schema 测试已在授权下用 `RUN_VASTBASE_TESTS=1` 单独执行并通过；
+- A 的 T1–T7 真库只读验收由 A 执行并通过，见
+  `docs/A_三接口真库验收报告.md`；
+- 详见 `docs/B_新增接口真库只读验证清单.md`。
 
 ## 12. A 口径定稿与 summary 独立 SQL（2026-11-12）
 
@@ -465,12 +468,43 @@ FROM mes_cell_instance c
 [WHERE c.batch_no = %s];
 ```
 
-A 提供的演示数据对账预期：
+A 于 2026-11-13 执行 T1–T7 真库只读验收，实测：
 
 ```text
-A=48111, B=48870, C=670, REJECT=2349
-qualified=96981, inspected=100000, qualified_rate=96.98%
+total_cells=inspected_count=100000
+A=48111, B=48869, C=670, REJECT=2350
+qualified=96980, unqualified=3020, qualified_rate=96.98%
+最终检测无 PENDING
+summary 与 v_batch_grade_summary 逐字段一致
 ```
 
-自动化测试 `test_demo_distribution_matches_view` 已按该组数字验证
-summary 计数与 96.98% 合格率；真实 Vastbase 仍需 A 执行只读 SQL 对账。
+说明：早期截图基线为 B=48870、REJECT=2349；本次实测 B=48869、REJECT=2350，
+差异 2 行来自 A 有意演示的复测降档与改档审计，A 报告已留痕。
+自动化测试 `test_demo_distribution_matches_view` 仍按 96.98% 验证计算逻辑。
+
+### 12.1 BUG-06 与防回归
+
+A 发现 `GET /api/inspections` 使用 `c.model_id`，但 `mes_cell_instance` 无该列；
+正确来源为 `mes_production_order o.model_id`。A 已修复并复验。
+
+B 已补充：
+
+- `test_inspections_uses_order_model_id`：静态断言 SQL 含 `o.model_id`、不含 `c.model_id`；
+- `test_vastbase_schema.py`：opt-in 只读检查 `information_schema.columns`、索引和一次 `LIMIT 1` SELECT。
+
+真库 Schema 测试已在授权下执行：**3/3 通过**。
+
+### 12.2 引用表 18/22 差异
+
+当前只读核对（MongoDB `battery_mes` + Vastbase `db10`）：
+
+```text
+MongoDB 曲线 22、归档 1、基准电芯 18
+Vastbase 全表引用 22
+基准绑定 400114/400149 引用 18
+T07/T12/T13/T15 引用 19/20/21/22
+Outbox PENDING=0 FAILED=0 DONE=1
+```
+
+结论：18 是基准绑定子集，22 是包含 T07/T12/T13/T15 测试数据的全量；
+同一数据库，未发现重置或测试清理。A 报告中的“引用表 18”应注明为基准子集口径。

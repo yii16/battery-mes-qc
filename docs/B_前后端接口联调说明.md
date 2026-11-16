@@ -265,8 +265,9 @@ step_name,sampling_interval_ms,units,points[]`；points 字段
   用 `/api/inspections?allocated_grade=PENDING&is_final=true` 单独暴露；
 - 批次筛选与单批次质量接口 `qualified_rate_pct` 使用同一分母口径。
 
-A 提供的演示数据对账预期：A=48111、B=48870、C=670、REJECT=2349，
-合格=96981，最终检测=100000，合格率=96.98%。
+A 的 T1–T7 真库实测（2026-11-13）：A=48111、B=48869、C=670、REJECT=2350，
+合格=96980，最终检测=100000，合格率=96.98%，最终检测无 PENDING。
+早期截图 B=48870/REJECT=2349 与实测差异 2 行，来自 A 演示复测/改档，已在 A 报告留痕。
 
 ### 5.2 其他看板接口
 
@@ -616,4 +617,5 @@ server: {
 
 三个新接口的真库只读验证 SQL 见
 `docs/B_新增接口真库只读验证清单.md`（尚未执行，需单独授权连接共享真库）。
-统计口径已由 A 于 2026-11-12 确认。
+统计口径已由 A 于 2026-11-12 确认；A 已于 2026-11-13 完成 T1–T7 真库只读验收。
+BUG-06（inspections 误用 c.model_id）已由 A 修复为 o.model_id，B 已补静态/opt-in 回归。

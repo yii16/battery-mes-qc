@@ -198,6 +198,19 @@ class InspectionQueryTest(unittest.TestCase):
         self.assertIn("ORDER BY i.inspected_time DESC", sql)
         self.assertNotIn("i.is_final = %s", sql)
 
+    def test_inspections_uses_order_model_id(self):
+        # BUG-06 防回归：mes_cell_instance 没有 model_id，必须引用 o.model_id
+        with mock.patch.object(
+            vastbase, "query_one", return_value={"c": 0}
+        ), mock.patch.object(
+            vastbase, "query_all", return_value=[]
+        ) as items_mock:
+            ProductionService.list_inspections(1, 1)
+
+        sql, _ = items_mock.call_args.args
+        self.assertIn("o.model_id", sql)
+        self.assertNotIn("c.model_id", sql)
+
     def test_pending_filter_is_exposed(self):
         with mock.patch.object(
             vastbase, "query_one", return_value={"c": 1}

@@ -413,6 +413,10 @@ OK (skipped=11)
 - 3 项 Schema 测试已在授权下用 `RUN_VASTBASE_TESTS=1` 单独执行并通过；
 - A 的 T1–T7 真库只读验收由 A 执行并通过，见
   `docs/A_三接口真库验收报告.md`；
+- A 的 R3 全量回归（`RUN_VASTBASE_TESTS=1`）**142/142 通过**（310.9s），
+  含 B 131 + Schema 3 + A 8；证据见 `docs/A_后端汇报与回归记录.md`；
+- A 巡检发现 BUG-08（`GET /api/cells` 拼接 SQL 少空格），已修复；
+  B 的静态测试无法覆盖此类拼接笔误，真库 GET 巡检仍必需。
 - 详见 `docs/B_新增接口真库只读验证清单.md`。
 
 ## 12. A 口径定稿与 summary 独立 SQL（2026-11-12）

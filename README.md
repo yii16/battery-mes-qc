@@ -179,10 +179,8 @@ battery-mes-qc/
 │   ├── A_数据库实施与修改记录.md、A_后端Vastbase模块交付说明.md
 │   ├── B_API契约.md、B_验收记录.md
 │   └── screenshots/        # 验收截图（20 张）
-├── frontend/               # 前端 Vue3（C 开发中，待建目录）
-└── data-gen/               # （规划）A 导出身份文件与 B 造数的交接目录，可暂用 data/samples
+└── frontend/               # 前端 Vue3
 ```
 
 > 文档索引：接口与字段以 `docs/01_接口契约.md`（v3.1）与 `docs/B_API契约.md` 为准；
-> 数据字段见 `docs/02_数据字典.md`；测试证据见 `docs/04_测试用例与记录.md` 与
-> `docs/screenshots/`（20 张）；A 侧本次交付详见 `docs/A_后端Vastbase模块交付说明.md`。
+> 数据字段见 `docs/02_数据字典.md`；测试证据见 `docs/04_测试用例与记录.md` 与 `docs/screenshots/`（20 张）。

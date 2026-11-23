@@ -202,8 +202,8 @@ API 结果与独立 MongoDB 聚合完全一致；按工序筛选和未知批次�
 ## 5. 自动化覆盖与缺口
 
 本文件记录的 T06–T15 均为手工验收。补齐第二批与批量 API 自动化测试后，
-B 侧为 130 项，另有 A 的 `test_vastbase_api.py` 8 项真库测试（默认 skip）；
-完整 discover 为 138 项。
+B 侧为 131 项；另有 A 的 11 项 opt-in 测试（8 写入 + 3 只读 Schema）默认 skip；
+完整 discover 为 142 项。
 新增覆盖见 `test_curve_acceptance.py`（T08–T11/T15、Outbox 生命周期）、
 `test_fault_injection.py`（独立库/独立进程故障注入）、`test_test_infra.py`（隔离白名单）、
 `test_bulk_upsert_items.py`、`test_batch_ref_service.py`（批量写入 items / 登记编排）、
@@ -231,3 +231,13 @@ B 侧为 130 项，另有 A 的 `test_vastbase_api.py` 8 项真库测试（默�
   复现命令需加 `--model-id MODEL-LFP-280A`（见该目录 README）；
 - 故障注入只在 8001 临时进程设置 `VASTBASE_PORT`，不改 `.env`、不影响 8000；
 - 测试数据（22 条曲线/引用、1 条归档、1 条 DONE outbox）按要求保留。
+
+### 6.1 18/22 引用基线核对（2026-11-14 只读）
+
+```text
+MongoDB 曲线 22，归档 1，基准电芯 18
+Vastbase 全表引用 22；基准绑定 400114/400149 为 18
+T07/T12/T13/T15 引用 19/20/21/22；Outbox 0/0/1
+```
+
+18 是基准子集，22 是含测试引用的全量；同一 DB，未发现重置。

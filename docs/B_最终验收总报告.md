@@ -12,15 +12,15 @@
 | B：MongoDB / FastAPI / 批量登记 / 造数 | ✅ 已合入 dev；B 侧 131 项测试通过 |
 | C：Vue3 前端 | ✅ 已合入 dev；真实数据接入；构建通过 |
 | 三个新增查询接口 | ✅ A 真库验收通过（BUG-06 已修复） |
-| 完整默认回归 | ✅ 142 项，OK (skipped=11)（15s Atlas 选主超时） |
+| 完整 R3 回归 | ✅ **142/142 全部通过**（A 报告，310.9s，`RUN_VASTBASE_TESTS=1`，含 A 8 项写入 + B 131 + Schema 3）；B 默认回归曾 142 项 OK (skipped=11) |
 | 100k 曲线造数 | ⏳ 仅准备方案，未执行 |
 | AI / 登录鉴权 | ⏳ 未开始 |
 
 ## 2. Git 状态
 
 - 当前分支：`dev-xuebingrui`
-- HEAD：`83fbf30`（`origin/dev` 同步）
-- 工作区：**有本轮未提交修改**（见第 3 节）
+- HEAD：`30abc49`（`origin/dev` 同步；R3 回归 BUG-08 修复已合入）
+- 工作区：**本轮文档复查后可能有未提交修改**（尚未 commit/push）
 - 本轮修改未提交、未推送、未创建 PR
 - 未切换分支、未 reset/clean
 
@@ -51,9 +51,10 @@ frontend/package.json / package-lock.json          补 axios 依赖
 - API 参数校验、统一信封、错误码保持原契约；
 - Mongo/Vastbase 连接异常均有 5030/5031 或 Outbox 路径。
 
-唯一真实缺陷记录：
+真实缺陷记录（均由 A 在真库验收中修复）：
 
-**BUG-06**：`GET /api/inspections` SQL 使用 `c.model_id`，但 `mes_cell_instance` 无该列，真库 500；正确为 `o.model_id`。A 已修复并复验，B 已补防回归测试。
+- **BUG-06**：`GET /api/inspections` 使用 `c.model_id`，但 `mes_cell_instance` 无该列；A 已改为 `o.model_id`，B 已补静态/opt-in 回归。
+- **BUG-08**：`GET /api/cells` SQL 字符串末尾少空格（`disposal_actionFROM`），真库 500；A 已补空格修复。B 的静态测试无法覆盖此类拼接笔误，需真库 GET 巡检兜底。
 
 ## 4. 文档同步
 
@@ -160,10 +161,10 @@ OK
 
 | 类别 | 结果 |
 |---|---|
-| PASS | B 131 项；BUG-06 Schema 3 项；前端 build |
-| FAIL | 默认 5s 超时的第一次全量回归（Atlas 无 Primary，环境问题，非代码） |
-| SKIP | A 8 项写入类真库测试；A 3 项 Schema 默认运行 skip |
-| BLOCKED | A 8 项 + B 131 项联合真库 R3（需 Mongo 稳定/联合窗口） |
+| PASS | **R3 142/142**（A 报告）；R4 opt-in 11/11；B 默认 131 项；前端 build |
+| FAIL | 无代码失败；默认 5s 超时的历史尝试曾因 Atlas 无 Primary 失败（环境，已用 15s 重试通过） |
+| SKIP | 默认运行时 A 的 11 项 opt-in（8 写入 + 3 只读 Schema） |
+| BLOCKED | 无（R3 已由 A 执行并闭环）；100k 性能/AI 仍未开始 |
 
 ## 8. BUG-06 防回归
 
@@ -292,13 +293,13 @@ OK
 
 | 优先级 | 事项 | 责任 |
 |---|---|---|
-| P0 | A 在报告中注明“引用表 18”为基准子集；B 文档已注明 | A |
-| P0 | A 的 8 项写入类真库测试 + B 131 项联合回归（Mongo 稳定时） | A+B |
+| P0 | A 报告中注明“引用表 18”为基准子集；B 文档已注明 | A |
+| P0 | R3 联合回归已完成：142/142（A 报告）；保留证据 | A+B |
 | P1 | C 修正 `totalOutput` 字段语义、容量单位标注、错误提示 | C |
 | P1 | C 最终页面回归、大量数据抽稀体验 | C |
-| P1 | B 将本轮文档/测试/axios 修改提交并推送（等待确认） | B |
+| P1 | B 将本轮文档复查修改提交并推送（等待确认） | B |
 | P2 | 100k 曲线分阶段性能测试（隔离环境） | B/A |
 | P2 | AI 质量简报、登录/RBAC | B/A |
 | P2 | 前端 bundle 1.25MB 优化 | C |
 
-**结论**：核心系统已具备验收条件；A 真库 T1–T7 已通过，B 默认回归 142 项通过（11 skip），前端构建通过。剩余是联合真库回归、前端字段语义小修、100k 性能和 AI/RBAC 后续阶段。
+**结论**：核心系统已具备验收条件；A 真库 T1–T7 通过，R3 142/142 全量通过，前端构建通过。剩余是 C 侧字段语义/错误态小修、100k 性能测试与 AI/RBAC 后续阶段。

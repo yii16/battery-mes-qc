@@ -63,7 +63,10 @@ async function fetchOrdersData() {
   ordersLoading.value = true
   try {
     const res = await http.get('/orders', { params: { page: 1, page_size: 20 } })
-    ordersData.value = res.items || []
+    // 工单编号升序展示：后端已按 order_no ASC 返回，此处再做一次客户端兜底排序，
+    // 避免后端旧进程/浏览器缓存导致显示顺序不一致
+    ordersData.value = (res.items || []).slice()
+      .sort((a, b) => (a.order_no ?? '').localeCompare(b.order_no ?? ''))
   } catch (error) {
     console.error('获取工单失败', error)
   } finally {

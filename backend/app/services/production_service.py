@@ -392,7 +392,7 @@ class ProductionService:
         )["c"]
         items = vastbase.query_all(
             "SELECT c.cell_code, c.batch_no, c.current_step, c.created_at, "
-            "i.allocated_grade, i.is_qualified, i.disposal_action" + base_sql
+            "i.allocated_grade, i.is_qualified, i.disposal_action " + base_sql
             + where_sql + " ORDER BY c.cell_code LIMIT %s OFFSET %s",
             params + [page_size, (page - 1) * page_size]
         )
@@ -502,11 +502,11 @@ class ProductionService:
                                         THEN 1 ELSE 0 END),0)
                         AS completed_quantity
                """
-            + base_sql + where_sql
-            + """ GROUP BY o.order_id, o.order_no, o.batch_no, o.model_id,
+               + base_sql + where_sql
+               + """ GROUP BY o.order_id, o.order_no, o.batch_no, o.model_id,
                          o.target_quantity, o.order_status, o.start_time,
                          o.finish_time, o.created_at
-                  ORDER BY o.created_at DESC, o.order_id
+                  ORDER BY o.order_no ASC, o.order_id ASC
                   LIMIT %s OFFSET %s""",
             params + [page_size, (page - 1) * page_size]
         )

@@ -158,8 +158,9 @@ class ChatRequestTest(unittest.TestCase):
         payload = request["payload"]
         self.assertEqual(payload["model"], "test-model")
         self.assertEqual(payload["messages"], messages)
-        self.assertEqual(payload["temperature"], 0.2)
-        self.assertEqual(payload["max_tokens"], 1200)
+        # 温度与输出上限从配置读取（真实联调时可能调大，不要写死数字）
+        self.assertEqual(payload["temperature"], settings.AI_TEMPERATURE)
+        self.assertEqual(payload["max_tokens"], settings.AI_MAX_TOKENS)
         self.assertFalse(payload["stream"])
         self.assertEqual(payload["response_format"], {"type": "json_object"})
 
@@ -177,6 +178,23 @@ class ChatRequestTest(unittest.TestCase):
                 "response_format" in transport.requests[0]["payload"], expected,
                 mode
             )
+
+    def test_extra_body_is_merged_into_payload(self):
+        client, transport = client_with([(200, completion("x"))])
+        with mock.patch.object(
+            settings, "AI_EXTRA_BODY", {"enable_thinking": False}
+        ):
+            client.chat([{"role": "user", "content": "u"}], timeout=5)
+        self.assertEqual(
+            transport.requests[0]["payload"].get("enable_thinking"), False
+        )
+
+    def test_extra_body_empty_by_default_keeps_payload_clean(self):
+        client, transport = client_with([(200, completion("x"))])
+        # 显式置空，避免受本机 .env（真实联调）里配置值的影响
+        with mock.patch.object(settings, "AI_EXTRA_BODY", {}):
+            client.chat([{"role": "user", "content": "u"}], timeout=5)
+        self.assertNotIn("enable_thinking", transport.requests[0]["payload"])
 
     def test_content_may_be_a_list_of_parts(self):
         body = completion(None)

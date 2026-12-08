@@ -343,6 +343,8 @@ class OpenAICompatClient:
         json_mode = settings.AI_JSON_MODE.lower()
         if json_mode in ("auto", "on"):
             payload["response_format"] = {"type": "json_object"}
+        # 服务商特有参数（如思考型模型 {"enable_thinking": false}）：配置化透传
+        payload.update(settings.AI_EXTRA_BODY)
 
         status, body = self._request(url, payload, timeout)
         # JSON 输出模式不被支持（400 且错误信息提到 response_format）：去掉后重发一次

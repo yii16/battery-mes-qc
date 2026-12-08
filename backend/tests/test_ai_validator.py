@@ -38,6 +38,17 @@ class ExtractJsonTest(unittest.TestCase):
         text = '前言 {"a": {"b": 2}} 后记'
         self.assertEqual(extract_json(text), {"a": {"b": 2}})
 
+    def test_single_element_array_wrapper_is_unwrapped(self):
+        # 部分模型会把对象包进单元素数组（qwen4-max 实测）
+        self.assertEqual(extract_json('[{"a": 1}]'), {"a": 1})
+        self.assertEqual(
+            extract_json('前缀\n[{"a": {"b": 2}}]'), {"a": {"b": 2}}
+        )
+
+    def test_multi_element_array_stays_invalid(self):
+        with self.assertRaises(OutputInvalid):
+            extract_json('[{"a": 1}, {"b": 2}]')
+
     def test_invalid_inputs(self):
         for text in ("", "   ", "不是 JSON", "[1, 2, 3]", '"字符串"', "{broken}"):
             with self.assertRaises(OutputInvalid, msg=repr(text)):

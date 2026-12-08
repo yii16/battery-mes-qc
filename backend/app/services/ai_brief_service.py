@@ -501,7 +501,9 @@ class QualityBriefService:
                 try:
                     if result.finish_reason == "length":
                         raise validator.OutputInvalid(
-                            ["输出因长度上限被截断，请精简内容后重新输出完整的 JSON 对象"]
+                            ["输出因长度上限被截断。请按篇幅硬预算大幅精简："
+                             "全文不超过 700 字、每条说明不超过 60 字、"
+                             "条目数减半，重新输出完整的 JSON 对象"]
                         )
                     narrative, validation = validator.validate_narrative(
                         result.content,

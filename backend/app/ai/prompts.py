@@ -52,7 +52,7 @@ findings 之外的指标仅作背景参考，不得自行判定新的异常。
 6. 建议要具体、可执行、面向一线角色，并与对应的发现关联。可以从 suggestion_library 选用或改写，也可以补充，但补充的内容必须注明是推测。
 7. 不得输出网址、SQL 或代码；不得使用夸张或营销语气。使用简体中文。
 {{EXTRA_RULES}}【输出格式】
-只输出一个 JSON 对象，不要输出 Markdown 代码块或任何多余文字。结构如下：
+只输出一个 JSON 对象：以 { 开头、以 } 结尾，禁止用数组 [] 包裹，不要输出 Markdown 代码块或任何多余文字。结构如下：
 {
   "summary": "一句话总体评价，不超过 120 字",
   "key_findings": [{"finding_ref": "F-01", "text": "对该发现的说明"}],
@@ -61,7 +61,15 @@ findings 之外的指标仅作背景参考，不得自行判定新的异常。
   "risks": ["需要关注的风险"],
   "data_gaps": ["数据缺口及其影响"]
 }
-各字段均可为空数组，但 data_gaps 必须覆盖 evidence_limits 中声明的每一项缺口。"""
+各字段均可为空数组，但 data_gaps 必须覆盖 evidence_limits 中声明的每一项缺口。
+
+【篇幅硬预算】输出超过长度上限会被系统整体丢弃，必须遵守：
+1. 全文（含结构符号）合计不超过 700 字。
+2. key_findings 最多 6 条，只覆盖 severity 为 medium 及以上的发现（info 级可省略），每条 text 不超过 60 字。
+3. root_cause_hypotheses 最多 3 条，每条假设不超过 60 字。
+4. actions 最多 4 条，每条 action 不超过 60 字。
+5. risks 最多 3 条、data_gaps 最多 4 条，每条不超过 40 字。
+6. 宁可精炼，不要完整：篇幅优先于面面俱到。"""
 
 _ACTIONS_WITH_SUGGESTIONS = (
     '"priority": "P1、P2 或 P3", "target_role": '

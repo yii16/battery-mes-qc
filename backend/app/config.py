@@ -1,6 +1,7 @@
+import json
 import os
 from pathlib import Path
-from typing import List, Tuple
+from typing import Any, Dict, List, Tuple
 
 from dotenv import load_dotenv
 
@@ -42,6 +43,18 @@ def _env_list(name: str, default: str) -> List[str]:
     if raw is None or raw.strip() == "":
         raw = default
     return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _env_json_object(name: str) -> Dict[str, Any]:
+    """JSON 对象形式的配置项（如 AI_EXTRA_BODY）；为空或解析失败时返回空对象。"""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return {}
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _env_float_pair(name: str, default: str) -> Tuple[float, float]:
@@ -127,8 +140,14 @@ class Settings:
     AI_MAX_RETRIES = _env_int("AI_MAX_RETRIES", 1)
     AI_MAX_REPAIRS = _env_int("AI_MAX_REPAIRS", 1)
     AI_TEMPERATURE = _env_float("AI_TEMPERATURE", 0.2)
-    AI_MAX_TOKENS = _env_int("AI_MAX_TOKENS", 1200)
+    # 输出上限需大于"篇幅预算合规输出"的规模并留余量：
+    # 实测合规输出约 550 tokens，但模型偶发无视篇幅预算写到 1200+，
+    # 上限过紧会被截断（JSON 不完整 → 降级），故默认 2000
+    AI_MAX_TOKENS = _env_int("AI_MAX_TOKENS", 2000)
     AI_MAX_CONCURRENCY = _env_int("AI_MAX_CONCURRENCY", 2)
+    # 附加请求体（JSON 对象）：透传服务商特有参数，
+    # 如思考型模型关闭思考 {"enable_thinking": false}；解析失败按空对象处理
+    AI_EXTRA_BODY = _env_json_object("AI_EXTRA_BODY")
     # 一次请求内全部 LLM 调用（含重试、修复）共享的总时限
     AI_BRIEF_BUDGET_SECONDS = _env_float("AI_BRIEF_BUDGET_SECONDS", 26.0)
 

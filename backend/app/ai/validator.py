@@ -99,6 +99,12 @@ def extract_json(text: str) -> Dict[str, Any]:
             continue
         if isinstance(data, dict):
             return data
+        # 部分模型会把对象包进单元素数组：[{...}] → 取出对象
+        if (
+            isinstance(data, list) and len(data) == 1
+            and isinstance(data[0], dict)
+        ):
+            return data[0]
         last_error = ValueError("最外层不是 JSON 对象")
 
     if last_error is None:

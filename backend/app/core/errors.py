@@ -17,6 +17,8 @@ class ErrorCode:
     NOT_FOUND = 4004
     REFERENCED = 4006
     CONFLICT = 4009
+    # AI 简报：身份有效但角色不在允许范围
+    FORBIDDEN = 4003
 
     INTERNAL = 5000
     MONGODB_UNAVAILABLE = 5030
@@ -90,4 +92,22 @@ def mongodb_unavailable(msg: str, details: Optional[Any] = None) -> AppError:
 def vastbase_unavailable(msg: str, details: Optional[Any] = None) -> AppError:
     return AppError(
         ErrorCode.VASTBASE_UNAVAILABLE, msg, http_status=503, details=details
+    )
+
+
+def forbidden(msg: str, details: Optional[Any] = None) -> AppError:
+    """角色无权限（AI 简报生成接口使用）。"""
+    return AppError(
+        ErrorCode.FORBIDDEN, msg, http_status=403, details=details
+    )
+
+
+def ai_unavailable(msg: str, details: Optional[Any] = None) -> AppError:
+    """AI 服务不可用：未配置、上游失败或输出不合格。
+
+    details 中约定携带 reason（not_configured / upstream_timeout /
+    invalid_output / busy 等），便于调用方区分原因。
+    """
+    return AppError(
+        ErrorCode.AI_UNAVAILABLE, msg, http_status=503, details=details
     )

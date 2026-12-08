@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from typing import List, Tuple
 
 from dotenv import load_dotenv
 
@@ -16,6 +17,44 @@ def _env_int(name: str, default: int) -> int:
         return int(raw)
     except ValueError:
         return default
+
+
+def _env_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        return default
+    return raw.strip().lower() in ("1", "true", "yes", "on")
+
+
+def _env_list(name: str, default: str) -> List[str]:
+    """逗号分隔的字符串列表；去空白、去空项、保持原顺序。"""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        raw = default
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _env_float_pair(name: str, default: str) -> Tuple[float, float]:
+    """形如 "1.0,3.0" 的数值对；解析失败回退默认值。"""
+    raw = os.getenv(name)
+    if raw is None or raw.strip() == "":
+        raw = default
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    try:
+        first, second = float(parts[0]), float(parts[1])
+    except (IndexError, ValueError):
+        first, second = (float(item) for item in default.split(","))
+    return first, second
 
 
 class Settings:
@@ -71,6 +110,57 @@ class Settings:
     VASTBASE_POOL_MAX = _env_int("VASTBASE_POOL_MAX", 5)
     # 曲线引用重试上限（配合 MongoDB outbox）
     CURVE_REF_MAX_ATTEMPTS = _env_int("CURVE_REF_MAX_ATTEMPTS", 10)
+
+    # ---------------------------------------------------------------
+    # AI 质量简报（LLM）：密钥只允许出现在 backend/.env，禁止写入代码与日志
+    # ---------------------------------------------------------------
+    # 总开关：关闭时 AI 接口照常可用，只返回规则版简报（status=FALLBACK）
+    AI_ENABLED = _env_bool("AI_ENABLED", False)
+    AI_PROVIDER = os.getenv("AI_PROVIDER", "openai_compat").strip()
+    AI_BASE_URL = os.getenv("AI_BASE_URL", "").strip()
+    AI_API_KEY = os.getenv("AI_API_KEY", "").strip()
+    AI_MODEL = os.getenv("AI_MODEL", "").strip()
+    # auto / on / off：是否携带 response_format={"type":"json_object"}
+    AI_JSON_MODE = os.getenv("AI_JSON_MODE", "auto").strip().lower()
+    AI_TIMEOUT_SECONDS = _env_float("AI_TIMEOUT_SECONDS", 20.0)
+    AI_CONNECT_TIMEOUT_SECONDS = _env_float("AI_CONNECT_TIMEOUT_SECONDS", 5.0)
+    AI_MAX_RETRIES = _env_int("AI_MAX_RETRIES", 1)
+    AI_MAX_REPAIRS = _env_int("AI_MAX_REPAIRS", 1)
+    AI_TEMPERATURE = _env_float("AI_TEMPERATURE", 0.2)
+    AI_MAX_TOKENS = _env_int("AI_MAX_TOKENS", 1200)
+    AI_MAX_CONCURRENCY = _env_int("AI_MAX_CONCURRENCY", 2)
+    # 一次请求内全部 LLM 调用（含重试、修复）共享的总时限
+    AI_BRIEF_BUDGET_SECONDS = _env_float("AI_BRIEF_BUDGET_SECONDS", 26.0)
+
+    # 简报接口：角色、限流、缓存、历史
+    AI_BRIEF_ALLOWED_ROLES = tuple(
+        _env_list("AI_BRIEF_ALLOWED_ROLES", "ADMIN,QC")
+    )
+    AI_BRIEF_RATE_LIMIT_PER_MINUTE = _env_int(
+        "AI_BRIEF_RATE_LIMIT_PER_MINUTE", 6
+    )
+    AI_BRIEF_CACHE_TTL_SECONDS = _env_int("AI_BRIEF_CACHE_TTL_SECONDS", 300)
+    AI_BRIEF_HISTORY_LIMIT = _env_int("AI_BRIEF_HISTORY_LIMIT", 100)
+    AI_CONTEXT_MAX_CHARS = _env_int("AI_CONTEXT_MAX_CHARS", 12000)
+
+    # 诊断规则阈值（不良率目标区间来自中期汇报“控制在 1%~3%”）
+    AI_ANALYSIS_TARGET_DEFECT_PCT = _env_float_pair(
+        "AI_ANALYSIS_TARGET_DEFECT_PCT", "1.0,3.0"
+    )
+    AI_ANALYSIS_TARGET_TOLERANCE_PP = _env_float(
+        "AI_ANALYSIS_TARGET_TOLERANCE_PP", 0.5
+    )
+    AI_ANALYSIS_Z_THRESHOLD = _env_float("AI_ANALYSIS_Z_THRESHOLD", 3.0)
+    AI_ANALYSIS_MIN_SAMPLE = _env_int("AI_ANALYSIS_MIN_SAMPLE", 30)
+    # 温度相关性最小配对数（机柜级配对上限 = 机柜数，不能沿用 30）
+    AI_ANALYSIS_CORR_MIN_PAIRS = _env_int("AI_ANALYSIS_CORR_MIN_PAIRS", 8)
+    AI_ANALYSIS_TOP_N = _env_int("AI_ANALYSIS_TOP_N", 10)
+
+    # 曲线温度证据（MongoDB，可选、可失败）
+    AI_CURVE_EVIDENCE_ENABLED = _env_bool("AI_CURVE_EVIDENCE_ENABLED", True)
+    AI_CURVE_EVIDENCE_MAX_DOCS = _env_int("AI_CURVE_EVIDENCE_MAX_DOCS", 2000)
+    AI_CURVE_TEMP_ALERT_C = _env_float("AI_CURVE_TEMP_ALERT_C", 45.0)
+    AI_MASK_CELL_CODES = _env_bool("AI_MASK_CELL_CODES", False)
 
 
 settings = Settings()

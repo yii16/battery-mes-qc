@@ -57,6 +57,10 @@ $env:PYTHONPATH = "$PWD\backend"
 - 健康检查：<http://127.0.0.1:8000/api/health>
 - 曲线/模板/双库联动字段契约：`docs/B_API契约.md`
 - B 阶段验收记录：`docs/B_验收记录.md`
+- AI 质量简报（接口契约 v3.3）：后端 6 个接口已实现（`/api/ai/*`）。默认不启用模型，生成接口返回规则版简报；
+  在 `backend/.env` 填写 `AI_ENABLED` / `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` 并重启后端即可启用（密钥只放本机 `.env`，不要提交）
+  - 实现、配置与测试：`docs/A_AI质量简报实现说明.md`
+  - 前端对接说明（交 C）：`docs/A_给C的AI简报对接说明.md`
 
 后端测试（标准库 unittest，不需要 pytest）：
 

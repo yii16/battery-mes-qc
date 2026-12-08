@@ -22,6 +22,8 @@ IndexSpec = Tuple[Tuple[Tuple[str, int], ...], bool]
 CURVE_COLLECTION = "cell_step_curves"
 TEMPLATE_COLLECTION = "process_templates"
 OUTBOX_COLLECTION = "curve_ref_outbox"
+# AI 质量简报留痕（契约 01 §4.5 既定集合名；文档结构见 02_数据字典 §8）
+AI_BRIEF_COLLECTION = "ai_briefings"
 
 INDEXES: Dict[str, Dict[str, IndexSpec]] = {
     CURVE_COLLECTION: {
@@ -80,7 +82,21 @@ INDEXES: Dict[str, Dict[str, IndexSpec]] = {
                 ("status", ASCENDING),
                 ("next_retry_at", ASCENDING)
             ),
-            False
+            False,
+        ),
+    },
+    # 简报按“范围最近一份”与历史列表查询：scope_key 升序 + 生成时间降序
+    AI_BRIEF_COLLECTION: {
+        "uq_ai_brief_id": (
+            (("brief_id", ASCENDING),),
+            True
+        ),
+        "idx_ai_brief_scope_time": (
+            (
+                ("scope_key", ASCENDING),
+                ("generated_at", DESCENDING)
+            ),
+            False,
         ),
     },
 }

@@ -102,7 +102,7 @@ AI 只读聚合数据，**不修改任何质量判定**；页面上请保留“�
       "channels": [ { "cabinet_code": "CABINET-10", "channel_index": 60, "tested": 78, "unqualified": 8, "defect_rate_pct": 10.26, "z": 3.73, "flagged": false } ]
     },
     "retest": { "retest_cells": 1, "retest_rate_pct": 0.001, "downgraded_after_retest": 1, "changes": [ { "cell_code": "FC-BATCH-DEMO-001-000001", "first_grade": "A", "final_grade": "REJECT", "final_disposal": "SCRAP", "inspected_at": "2026-11-10T20:32:25+08:00" } ] },
-    "temperature_evidence": { "status": "insufficient_coverage", "curve_binds": 5, "curve_cells": 5, "cells_in_scope": 100000, "coverage_pct": 0.01, "limit_code": "CURVE_COVERAGE_INSUFFICIENT", "detail": "范围内仅 5 颗电芯有可用曲线（覆盖率 0.01%），样本过少，未评估温度与容量的相关性", "…": "cabinets / correlation 等" },
+    "temperature_evidence": { "status": "sampled", "curve_binds": 82, "curve_cells": 79, "cells_in_scope": 100000, "coverage_pct": 0.08, "doc_cap_reached": false, "limit_code": "CURVE_COVERAGE_PARTIAL", "detail": "曲线为抽样证据：79/100000 颗电芯有可用曲线（覆盖率 0.08%），温度相关结论仅供排查参考", "correlation": { "n": 10, "coefficient": 0.715, "p_value": 0.017515, "significant": true }, "…": "cabinets（含各机柜 temp_avg_c / over_temp_steps）等" },
     "data_quality": { "pending_rows": 0, "inconsistent_rows": 0, "models_without_qualified_rule": [], "retained_retest_disposal": 0 }
   },
   "findings": [
@@ -111,10 +111,15 @@ AI 只读聚合数据，**不修改任何质量判定**；页面上请保留“�
       "evidence": { "primary_type": "CAPACITY_LOW", "count": 2341, "share_pct": 77.52 },
       "metric_refs": ["metrics.defect_types.primary"] },
     { "id": "F-02", "category": "CAPABILITY", "severity": "medium",
-      "title": "型号 MODEL-LFP-280A 的容量工序能力指数 Cpk=0.67，工艺能力不足", "evidence": { "…": "cpk / lsl / usl 等" }, "metric_refs": ["metrics.measurement.models"] }
+      "title": "型号 MODEL-LFP-280A 的容量工序能力指数 Cpk=0.67，工艺能力不足", "evidence": { "…": "cpk / lsl / usl 等" }, "metric_refs": ["metrics.measurement.models"] },
+    { "id": "F-03", "category": "TEMPERATURE_CORRELATION", "severity": "medium",
+      "title": "机柜平均温度与平均容量呈显著正相关（r=0.715，n=10）",
+      "evidence": { "coefficient": 0.715, "n": 10, "p_value": 0.017515, "significant": true },
+      "metric_refs": ["metrics.temperature_evidence.correlation"] }
   ],
   "evidence_limits": [
-    { "code": "SINGLE_BATCH", "detail": "仅 1 个批次有检测数据，无法评估异常的跨批次持续性" }
+    { "code": "SINGLE_BATCH", "detail": "仅 1 个批次有检测数据，无法评估异常的跨批次持续性" },
+    { "code": "CURVE_COVERAGE_PARTIAL", "detail": "曲线为抽样证据：79/100000 颗电芯有可用曲线（覆盖率 0.08%），温度相关结论仅供排查参考" }
   ],
   "narrative": {
     "source": "rules",
@@ -272,11 +277,13 @@ GET /api/ai/quality-analysis?scope=batch&batch_no=BATCH-DEMO-001
 │ 总体评价：批次 … 共 100000 颗电芯 … 不良率 3.02% …                         │
 │ 关键发现   ●中 容量偏低是最主要的不良类型，占不良数的 77.52%   F-01        │
 │            ●中 型号 … Cpk=0.67，工艺能力不足                     F-02        │
+│            ●中 机柜平均温度与平均容量呈显著正相关（r=0.715…）    F-03        │
 │ 可能原因（假设）  ▸ 化成不充分…                    置信度：低  依据 F-01   │
 │ 操作建议   P2 → 巡检员    抽查容量偏低电芯所在通道的曲线       F-01        │
 │            P2 → 工艺工程师 核对静置时长与分容截止电压           F-01        │
 │ 风险提示   ▸ …                                                           │
 │ 数据缺口   ▸ 仅 1 个批次有检测数据，无法评估异常的跨批次持续性             │
+│            ▸ 曲线为抽样证据（覆盖率 0.08%），温度相关结论仅供排查参考      │
 ├──────────────────────────────────────────────────────────────────────────┤
 │ 耗时：采集 3.6 秒 · 模型 0 秒 · 合计 4.7 秒   历史简报 ▾                   │
 └──────────────────────────────────────────────────────────────────────────┘

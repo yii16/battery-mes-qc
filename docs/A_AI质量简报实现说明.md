@@ -2,8 +2,8 @@
 
 | 项 | 内容 |
 |---|---|
-| 版本 | v1.0 |
-| 日期 | 2026-12-07 |
+| 版本 | v1.1（2026-12-08：曲线造数后复验与状态更新） |
+| 日期 | 2026-12-08 |
 | 维护人 | A |
 | 配套文档 | `01_接口契约.md` §2.9、`02_数据字典.md` §8.1、`A_给C的AI简报对接说明.md`、`04_测试用例与记录.md` §3.3 |
 
@@ -24,12 +24,13 @@
 |---|---|
 | 后端代码（6 个接口 + 命令行脚本） | ✅ 已实现 |
 | 默认自动化回归（假模型 + 隔离测试库） | ✅ 全量 26 模块 409 项，用例全部通过（跳过 26；唯一 error 为测试基建清理时的 Atlas 瞬时故障，详见 §7.2） |
-| 真库只读验证（采集 SQL 与口径） | ✅ 14/14 通过（2026-12-07，直连云库） |
+| 真库只读验证（采集 SQL 与口径） | ✅ 14/14 通过（2026-12-07 首跑；2026-12-08 曲线造数后复跑同过，批次+全局采集合计 9.6 秒） |
+| 曲线温度证据 | ✅ 2026-12-08 起激活：首批 738 个曲线文档入库后状态 `sampled`（79 颗电芯、10 机柜），DR-12/13 可演示 |
 | HTTPS 传输路径 | ✅ 已对真实公网端点验证（不带密钥的请求被以 401 拒绝，正确归类） |
 | 真实模型联调 | ⬜ **未执行**：本机尚未配置密钥；已备好 `tests/test_ai_live.py` |
 | 前端 | ⬜ 待 C 对接（交接文档已出） |
 | Vastbase 写入类真库测试（`RUN_VASTBASE_TESTS=1`） | ⬜ 未执行（按约定留给 A 自己跑） |
-| 业务库 `ai_briefings` 集合 | 尚未创建（首次生成简报时自动创建；本次验证全部写入隔离测试库） |
+| 业务库 `ai_briefings` 集合 | ✅ 已创建（2026-12-08 首次生成简报时自动建集合与索引；当前 1 份规则版简报 QB-20261208-6c64e01f） |
 
 ## 2. 交付清单
 
@@ -83,7 +84,7 @@ X-User-Id → 身份与角色（ADMIN / QC）
    ↓
 限流（每用户每分钟 6 次，超出 429）
    ↓
-采集 QualityAnalysisService.collect        15 条只读 SQL + 曲线温度证据   实测约 3.3~3.7 秒
+采集 QualityAnalysisService.collect        15 条只读 SQL + 曲线温度证据   实测约 4.8~6.8 秒
    ↓
 诊断 analysis.analyze                       确定性规则 → findings + evidence_limits
    ↓
@@ -102,13 +103,13 @@ status = OK
 落库 ai_briefings（失败不影响返回，persisted=false）→ 每范围最多 100 份 → 写缓存
 ```
 
-| 环节 | 耗时（真库实测，2026-12-07） |
+| 环节 | 耗时（真库实测，2026-12-08 曲线造数后） |
 |---|---|
-| 采集（批次或全局） | 约 3.3~3.7 秒（分项实测：分型号统计约 1.0 秒、通道质量约 1.0~1.2 秒、其余合计约 1.2 秒，其中温度证据约 0.2 秒） |
-| 诊断 | 约 30 毫秒 |
+| 采集（批次或全局） | 暖态约 4.8 秒（分项：分型号统计约 1.0 秒、通道质量约 1.1 秒、温度证据聚合约 0.3~3 秒，其余合计约 1.5 秒）；CLI 冷进程实测批次 6.8 秒（含首次建连 + 720 曲线文档聚合） |
+| 诊断 | 约 36 毫秒 |
 | 模型 | 未实测（预算 26 秒） |
-| 落库（Atlas 免费档） | 约 0.7~1.3 秒 |
-| 规则版端到端 | 约 4.7 秒 |
+| 落库（Atlas 免费档） | 约 0.7 秒 |
+| 规则版端到端 | 约 7.6 秒（CLI 冷进程实测） |
 
 > 进程第一次访问 MongoDB 时会多出几秒的建连耗时（Atlas 免费档）；后端启动时的健康检查会提前完成建连，正常请求不受影响。
 
@@ -120,7 +121,7 @@ status = OK
 - **口径**与 `01_接口契约` §2.8 一致，KPI 与 `GET /api/dashboard/summary` 逐项相等（真库只读测试断言）。
 - 查询失败（连接失败、语句超时）在采集层翻译为 5031，便于调用方区分“数据源问题”与“程序错误”；批次不存在返回 404 / 4004。
 - 没有任何最终检测数据时最多 3 条查询（存在性检查 + 2 条聚合）即返回空指标。
-- **温度证据**（可选、可失败）：取范围内已登记的曲线绑定（按工步文档数控制预算，默认 2000），在 MongoDB 内聚合出每个工步的平均/最高温度，再按机柜汇总；与机柜平均容量做皮尔逊相关（Fisher z 检验）。状态取值：`disabled` / `no_curves` / `insufficient_coverage` / `sampled` / `ok` / `unavailable`。任何异常都只记为数据缺口，不阻断简报。
+- **温度证据**（可选、可失败）：取范围内已登记的曲线绑定（按工步文档数控制预算，默认 2000），在 MongoDB 内聚合出每个工步的平均/最高温度，再按机柜汇总；与机柜平均容量做皮尔逊相关（Fisher z 检验）。状态取值：`disabled` / `no_curves` / `insufficient_coverage` / `sampled` / `ok` / `unavailable`。任何异常都只记为数据缺口，不阻断简报。当前真库实测：738 个曲线文档（80 绑定、10 机柜、覆盖率 0.08%）→ 状态 `sampled`，温度相关结论按“抽样证据”如实标注。
 
 ### 4.2 诊断 `analysis.py`
 
@@ -269,12 +270,14 @@ status = OK
 
 前三项不访问任何数据库；模型调用在默认测试中全部用假客户端替换。
 
-### 7.2 已执行的结果（2026-12-07）
+### 7.2 已执行的结果
 
 | 验证 | 命令 | 结果 |
 |---|---|---|
-| 默认回归（全量 26 模块） | `PYTHONPATH=backend python -m unittest`（26 个模块：原有 21 个 + 新增 8 个 AI 模块） | **409 项全部执行且通过（跳过 26；用例 0 失败 0 错误）**。唯一 error 出现在 `test_ai_api` 模块**收尾**清理隔离测试库时：Atlas 免费集群瞬时选不到主节点（`ReplicaSetNoPrimary`，5 秒超时）——非代码问题；该模块随即单独复跑 **26/26 通过（含收尾）** |
-| 真库只读 | `RUN_VASTBASE_READONLY_TESTS=1 PYTHONPATH=backend python -m unittest tests.test_ai_vastbase_readonly` | **14/14 通过**（40 秒）；批次 + 全局两次采集合计 6.6 秒 |
+| 默认回归（全量 26 模块，2026-12-07） | `PYTHONPATH=backend python -m unittest`（26 个模块：原有 21 个 + 新增 8 个 AI 模块） | **409 项全部执行且通过（跳过 26；用例 0 失败 0 错误）**。唯一 error 出现在 `test_ai_api` 模块**收尾**清理隔离测试库时：Atlas 免费集群瞬时选不到主节点（`ReplicaSetNoPrimary`，5 秒超时）——非代码问题；该模块随即单独复跑 **26/26 通过（含收尾）** |
+| 真库只读（2026-12-07 首跑） | `RUN_VASTBASE_READONLY_TESTS=1 PYTHONPATH=backend python -m unittest tests.test_ai_vastbase_readonly` | **14/14 通过**（40 秒）；批次 + 全局两次采集合计 6.6 秒 |
+| 真库只读（2026-12-08 曲线造数后复跑） | 同上 | **14/14 通过**（33 秒）；批次 + 全局两次采集合计 9.6 秒（温度证据分项 334ms，聚合 95 万采样点） |
+| 曲线造数后规则版简报（2026-12-08） | `python scripts/generate_ai_brief.py --scope batch --batch-no BATCH-DEMO-001` | 简报 QB-20261208-6c64e01f（FALLBACK，模型未启用）：**8 条发现**，含新增 F-03 温度相关性 medium（r=0.715、n=10、p=0.018 显著）；温度证据 `sampled`（79 颗电芯、覆盖率 0.08%、`CURVE_COVERAGE_PARTIAL`，detail 如实注明抽样证据）；10 机柜 0 超温、无温度离群误报；采集 6.8s（冷进程）/落库 0.74s/合计 7.6s |
 
 分段执行留档（同一天，2026-12-07）：
 
@@ -322,8 +325,8 @@ status = OK
 1. **`X-User-Id` 是身份标识而非鉴权**（请求头可伪造），与全组现状一致；角色判断只保证功能正确、口径清晰，不能宣传为安全功能。登录模块就绪后把 `routers/ai.py` 的 `_brief_identity` 改为从登录态取用户即可。
 2. **缓存、限流、并发都是进程内的**：多进程部署（如 `--workers N`）时各进程独立计数。
 3. **数字溯源是“数字是否出现过”而不是语义绑定**：模型可能把一个真实出现过的数字安到错误的指标上。提示词与校验能拦住编造，拦不住张冠李戴，页面需保留“仅供参考”的说明。
-4. **温度相关性目前演示不出来**：真库只有 5 颗电芯有曲线（覆盖率 0.01%），状态为 `insufficient_coverage`。需要曲线覆盖到 ≥30 颗且分布在多台机柜（工作区的多机柜身份文件可用于此）才会评估相关性。
-5. **采集耗时**：暖态约 3.3~3.7 秒，略高于设计目标 3 秒；云端网络波动时更久。每条 SQL 受 `VASTBASE_STATEMENT_TIMEOUT_MS`（15 秒）约束。
+4. **温度证据是抽样口径**：真库现有 738 个曲线文档（80 绑定、10 机柜、79 颗电芯），覆盖率 0.08%，状态为 `sampled`（`CURVE_COVERAGE_PARTIAL`）——温度相关结论已可评估（DR-12 实测触发 medium：r=0.715、n=10 显著），但简报会如实标注“抽样证据，仅供排查参考”。要把状态提到 `ok`（覆盖率 ≥50%）需要约 5 万颗电芯的曲线，Atlas M0 免费档容量不允许，保持抽样口径即符合设计意图。另注意：模拟曲线温度被生成器夹在各工步工艺上限内，DR-13 超温与机柜温度离群不会误报。
+5. **采集耗时**：暖态约 4.8 秒（造数前 3.3~3.7 秒，新增温度证据聚合开销约 0.3~3 秒）；云端网络波动时更久。每条 SQL 受 `VASTBASE_STATEMENT_TIMEOUT_MS`（15 秒）约束。
 6. **端到端最坏情况**约 35 秒（采集 + 26 秒预算 + 落库），前端需为生成请求单独放宽超时（已在交接文档中说明）。
 7. **Atlas 免费档**：单次写入约 0.7~1.3 秒；`ai_briefings` 每份约 40~60KB，每范围最多 100 份，注意容量。
 8. **规则版文字是模板化的**，没有模型版的可读性；它是降级方案，不是替代品。
@@ -334,25 +337,12 @@ status = OK
 
 | 演示点 | 操作 | 预期 |
 |---|---|---|
-| 规则版 / 模型版简报 | `POST /api/ai/quality-report`，批次 `BATCH-DEMO-001` | OK 或 FALLBACK，7 条发现：容量偏低占 77.52%、Cpk=0.67、CABINET-03 停用 2 通道、复测降档 1 颗等 |
-| AI 不编造 | 同一份简报的 `data_gaps` | 如实写明“仅 1 个批次”“曲线样本过少” |
+| 规则版 / 模型版简报 | `POST /api/ai/quality-report`，批次 `BATCH-DEMO-001` | OK 或 FALLBACK，8 条发现：容量偏低占 77.52%、Cpk=0.67、温度相关性 r=0.715、CABINET-03 停用 2 通道、复测降档 1 颗等 |
+| 温度证据（2026-12-08 起可演示） | 同一份简报的 `temperature_evidence` 与 F-03 | `sampled` 状态 + `CURVE_COVERAGE_PARTIAL` 缺口；DR-12 medium（r=0.715、n=10 显著）且 detail 注明“抽样证据”；10 机柜 0 超温（生成器温度在工艺限内，不误报） |
+| AI 不编造 | 同一份简报的 `data_gaps` | 如实写明“仅 1 个批次”“曲线为抽样证据（覆盖率 0.08%）” |
 | 角色权限 | `X-User-Id: USER-003`（LEADER） | 403 / 4003 |
 | 无数据范围 | 批次 `BATCH-DEMO-002` | 200 + `NO_DATA` + `hint` |
 | 限流 | 1 分钟内第 7 次生成 | 429 / 4000 |
 | 输出校验 | `RUN_AI_LIVE_TESTS=1` 联调；或看落库的 `llm.raw_output` 与 `validation` | 未通过校验的文本不会外发 |
 | 结构化输入 | `GET /api/ai/quality-analysis` | 指标、发现、数据缺口与送给模型的 `context` |
 
-## 11. 提交清单（提交与推送由 A 自己执行）
-
-```
-backend/app/ai/                 backend/app/routers/ai.py        backend/app/schemas/ai.py
-backend/app/services/ai_brief_service.py      backend/app/services/quality_analysis_service.py
-backend/tests/ai_fixtures.py   backend/tests/test_ai_*.py
-scripts/generate_ai_brief.py
-docs/A_AI质量简报实现说明.md    docs/A_给C的AI简报对接说明.md
-backend/app/config.py  backend/app/core/errors.py  backend/app/db/indexes.py  backend/app/main.py
-backend/app/routers/__init__.py  backend/tests/base.py  backend/.env.example
-docs/01_接口契约.md  docs/02_数据字典.md  docs/03_数据库设计说明.md  docs/04_测试用例与记录.md  README.md
-```
-
-提交前请确认 `backend/.env` 未被加入暂存区（`.gitignore` 已排除）。

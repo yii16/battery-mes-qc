@@ -4,11 +4,11 @@
 本项目是一个面向新能源动力电池后段制造工艺的 MES（制造执行） + QMS（质量管理）一体化系统。系统覆盖了从 **“主数据维护 -> 生产工单下达 -> 化成分容过程数据采集 -> 多维度检测（OCV/内阻/K值/容量） -> 自动分选定级 -> 批次质量统计看板”** 的完整生命周期。
 
 ## 2. 技术栈与架构
-*   **关系型数据库**：Vastbase G100（存储强一致业务数据，如工单、分选规则、检测结果）
-*   **非关系型数据库**：MongoDB（存储化成/分容产生的大规模时序曲线数据、工艺参数模板）
-*   **后端**：Python (FastAPI) + psycopg2 + motor
-*   **前端**：Vue 3 + Pinia + ECharts
-*   **AI 元素**：基于 LLM 的智能质量数据诊断简报
+*   **关系型数据库**：Vastbase G100（存储强一致业务数据，如工单、分选规则、检测结果；云端实例实测兼容 PostgreSQL 9.2.4）
+*   **非关系型数据库**：MongoDB Atlas（存储化成/分容产生的工步曲线数据、工艺参数模板、AI 简报留痕）
+*   **后端**：Python 3.9 + FastAPI + psycopg2（同步）+ pymongo（同步），单应用分模块路由——A：Vastbase 业务与 AI 简报；B：曲线/模板/双库联动
+*   **前端**：Vue 3（Vite 单页工程）+ axios + ECharts
+*   **AI 元素**：基于 LLM 的智能质量数据诊断简报（OpenAI 兼容协议，已接入阿里云百炼 qwen4-max；模型不可用时自动降级为规则版，接口行为一致）
 
 ## 3. 快速启动指南
 
@@ -57,8 +57,9 @@ $env:PYTHONPATH = "$PWD\backend"
 - 健康检查：<http://127.0.0.1:8000/api/health>
 - 曲线/模板/双库联动字段契约：`docs/B_API契约.md`
 - B 阶段验收记录：`docs/B_验收记录.md`
-- AI 质量简报（接口契约 v3.3）：后端 6 个接口已实现（`/api/ai/*`）。默认不启用模型，生成接口返回规则版简报；
-  在 `backend/.env` 填写 `AI_ENABLED` / `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL` 并重启后端即可启用（密钥只放本机 `.env`，不要提交）
+- AI 质量简报（接口契约 v3.4）：后端 6 个接口已实现（`/api/ai/*`），**真实模型联调已通过（阿里云百炼 qwen4-max，2026-12-08）**；
+  未配置模型时生成接口自动返回规则版简报，前端渲染逻辑一致。启用方式：在 `backend/.env` 填写 `AI_ENABLED` / `AI_BASE_URL` / `AI_API_KEY` / `AI_MODEL`
+  并重启后端（思考型模型需另加 `AI_EXTRA_BODY={"enable_thinking": false}`；密钥只放本机 `.env`，不要提交）
   - 实现、配置与测试：`docs/A_AI质量简报实现说明.md`
   - 前端对接说明（交 C）：`docs/A_给C的AI简报对接说明.md`
 
@@ -158,8 +159,24 @@ $env:PYTHONPATH = "$PWD\backend"
 没有 A 的身份导出时不会向业务库写入曲线。
 
 ### 3.5 前端启动
-（TODO：待补充 npm install 和 npm run dev 启动命令）
-*依赖前提：后端 API 契约 `/docs` 已跑通，且视图 `v_batch_grade_summary` 可正常返回数据。*
+
+*依赖前提：后端已按 3.2.1 启动（`http://127.0.0.1:8000/api/health` 可用）；`v_batch_grade_summary` 视图可正常返回数据。*
+
+```powershell
+cd E:\battery-mes-qc\frontend     # 换成你自己的克隆路径
+
+# 首次安装依赖（axios 已在 package.json 声明，无需手动补装；
+# 国内网络可用镜像：npm install --registry=https://registry.npmmirror.com）
+npm install
+
+# 启动开发服务器
+npm run dev
+```
+
+- 访问地址：<http://localhost:5173/>（Vite 默认端口；后端 CORS 白名单已匹配 5173，无需额外配置）
+- 页面标签：统计看板（直连 `/api/dashboard/summary`、`/api/inspections`，服务端分页）+ 工单管理（`/api/orders`，按工单编号升序）
+- AI 质量简报页对接说明（C 开发中）：`docs/A_给C的AI简报对接说明.md`；接口契约见 `docs/01_接口契约.md` §2.9
+- 常见问题：后端代码变更后 uvicorn（无 `--reload`）须重启才生效；工单页数据为懒加载缓存，改完前端后 F5 强刷生效
 
 ## 4. 目录结构说明
 
@@ -171,20 +188,21 @@ battery-mes-qc/
 │   ├── database/           # 00~12 号正式数据库脚本
 │   ├── docs/               # 实施包原始说明文档（分工/验收矩阵/数据模型决策）
 │   └── legacy/             # 旧版 11 表 DDL 归档（已弃用，勿执行）
-├── backend/                # 后端 FastAPI（已上线）
+├── backend/                # 后端 FastAPI（单应用，分模块路由）
 │   ├── app/routers/        # B：curves/templates/curve_refs/health
-│   │                       # A：base_data/production/dashboard
+│   │                       # A：base_data/production/dashboard/ai
+│   ├── app/ai/             # A：AI 简报的诊断/提示词/校验/降级/模型客户端
 │   ├── app/services|schemas|core|db/
-│   └── tests/              # unittest（B 60 项 + A 8 项）
-├── scripts/                # B：曲线/模板生成、导入与校验、Mongo 索引初始化
+│   └── tests/              # unittest（B 131 + Schema 3 + A 8 + AI 267 项）
+├── scripts/                # 生成与校验：曲线/模板生成导入校验、Mongo 索引、AI 简报 CLI
 ├── data/                   # 数据提交项：数据来源说明.md + samples 真实样例
 ├── docs/                   # 项目文档与验收证据
-│   ├── 01~06 号项目文档    # 接口契约v3.1/数据字典/设计说明/测试记录/性能/反馈
-│   ├── A_数据库实施与修改记录.md、A_后端Vastbase模块交付说明.md
-│   ├── B_API契约.md、B_验收记录.md
-│   └── screenshots/        # 验收截图（20 张）
-└── frontend/               # 前端 Vue3
+│   ├── 01~06 号项目文档    # 接口契约/数据字典/设计说明/测试记录/性能/反馈
+│   ├── A_*.md              # A 侧：数据库实施、后端交付、汇报回归、AI 实现与 C 对接
+│   ├── B_*.md              # B 侧：API 契约、验收记录、最终验收总报告等
+│   └── screenshots/        # 验收截图
+└── frontend/               # 前端 Vue3 + Vite（axios + ECharts）
 ```
 
-> 文档索引：接口与字段以 `docs/01_接口契约.md`（v3.1）与 `docs/B_API契约.md` 为准；
-> 数据字段见 `docs/02_数据字典.md`；测试证据见 `docs/04_测试用例与记录.md` 与 `docs/screenshots/`（20 张）。
+> 文档索引：接口与字段以 `docs/01_接口契约.md`（v3.4）与 `docs/B_API契约.md` 为准；
+> 数据字段见 `docs/02_数据字典.md`；测试证据见 `docs/04_测试用例与记录.md` 与 `docs/screenshots/`。

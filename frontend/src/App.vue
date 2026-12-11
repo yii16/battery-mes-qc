@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch, nextTick } from 'vue'
 import { http } from './api/http'
 
 // ================= 全局状态 =================
-const activeTab = ref('dashboard') // 'dashboard' | 'orders' | 'ai'
+const activeTab = ref('dashboard')
 const loading = ref(true)
 const tableLoading = ref(false)
 const errorMsg = ref('')
@@ -34,8 +34,8 @@ const aiReport = ref(null)
 async function fetchDashboardData(isInitial = false) {
   if (isInitial) loading.value = true
   else tableLoading.value = true
-  
   errorMsg.value = ''
+  
   try {
     if (isInitial) {
       const summary = await http.get('/dashboard/summary')
@@ -65,15 +65,13 @@ async function fetchDashboardData(isInitial = false) {
     }))
   } catch (error) {
     let friendlyMsg = '获取数据时发生未知错误'
-    if (error.message.includes('Network Error')) friendlyMsg = '无法连接到后端服务器，请确认后端服务（8000端口）是否已启动。'
+    if (error.message.includes('Network Error')) friendlyMsg = '无法连接到后端服务器，请确认后端服务是否已启动。'
     else if (error.message) friendlyMsg = error.message
     errorMsg.value = friendlyMsg
   } finally {
     loading.value = false
     tableLoading.value = false
-    if (isInitial) {
-      nextTick(() => setTimeout(() => renderChart(), 100))
-    }
+    if (isInitial) nextTick(() => setTimeout(() => renderChart(), 100))
   }
 }
 
@@ -94,29 +92,8 @@ function handleGradeChange() {
 async function fetchOrdersData() {
   ordersLoading.value = true
   try {
-<<<<<<< HEAD
     const res = await http.get('/orders', { params: { page: 1, page_size: 20 } })
     ordersData.value = res.items || []
-=======
-    const result = unwrapResponse(
-      await http.get('/orders', {
-        params: { page: 1, page_size: 20 }
-      })
-    )
-    if (disposed) return
-
-    if (!Array.isArray(result.items)) {
-      throw new Error('工单接口缺少 items 数组')
-    }
-
-    // 按工单编号升序展示，保留客户端排序兜底。
-    ordersData.value = result.items
-      .slice()
-      .sort((a, b) =>
-        (a.order_no ?? '').localeCompare(b.order_no ?? '')
-      )
-    ordersLoaded.value = true
->>>>>>> 90850e5b69587c73ccfee18d29afac3e28f957c4
   } catch (error) {
     console.error('获取工单失败', error)
   } finally {
@@ -214,9 +191,10 @@ function getOrderStatusColor(status) {
   const map = { 'CREATED': '#6b7280', 'RELEASED': '#3b82f6', 'PROD': '#f59e0b', 'DONE': '#10b981' }
   return map[status] || '#6b7280'
 }
-function getSeverityColor(severity) {
-  const map = { high: '#ef4444', medium: '#f59e0b', low: '#10b981', info: '#6b7280' }
-  return map[severity] || '#6b7280'
+// 去除彩色的严重度，改为纯文本大写
+function formatSeverity(severity) {
+  const map = { high: '高', medium: '中', low: '低', info: '信息' }
+  return map[severity] || severity
 }
 
 onMounted(async () => {
@@ -306,7 +284,7 @@ onBeforeUnmount(() => {
               <tr v-for="order in ordersData" :key="order.order_id">
                 <td class="cell-code">{{ order.order_no }}</td><td>{{ order.batch_no }}</td><td>{{ order.model_id }}</td>
                 <td class="numeric">{{ order.target_quantity }}</td><td class="numeric">{{ order.completed_quantity }}</td>
-                <td><span class="status-badge" :style="{ backgroundColor: getOrderStatusColor(order.order_status) + '20', color: getOrderStatusColor(order.order_status), border: '1px solid ' + getOrderStatusColor(order.order_status) }">{{ getOrderStatusText(order.order_status) }}</span></td>
+                <td><span class="status-badge">{{ getOrderStatusText(order.order_status) }}</span></td>
               </tr>
               <tr v-if="ordersData.length === 0"><td colspan="6" class="table-empty">暂无工单数据</td></tr>
             </tbody>
@@ -321,7 +299,6 @@ onBeforeUnmount(() => {
         <div><h1>AI 质量智能诊断简报</h1><p class="page-description">基于结构化质量数据的智能分析与操作建议</p></div>
       </div>
 
-      <!-- 操作栏 -->
       <section class="panel" style="padding: 16px 20px;">
         <div class="ai-toolbar">
           <div class="ai-controls">
@@ -350,7 +327,6 @@ onBeforeUnmount(() => {
         <p class="ai-disclaimer">提示：内容由大模型或规则引擎生成，仅供参考，不构成最终质量判定。</p>
       </section>
 
-      <!-- 加载中 / 报错 -->
       <div v-if="aiLoading" class="loading-container" style="min-height: 300px;">
         <div class="spinner"></div>
         <p>正在采集数据、模型分析中，通常需要几秒到半分钟...</p>
@@ -360,45 +336,36 @@ onBeforeUnmount(() => {
         <button @click="generateAiReport(false)" class="simple-error-btn">重试</button>
       </div>
 
-      <!-- 简报内容渲染 -->
       <div v-else-if="aiReport">
-        <!-- NO_DATA 状态 -->
         <section v-if="aiReport.status === 'NO_DATA'" class="panel" style="text-align: center; padding: 40px;">
           <h2 style="color: #6b7280;">当前范围暂无检测数据</h2>
           <p style="margin-top: 12px; color: #9ca3af;">{{ aiReport.hint }}</p>
         </section>
 
-        <!-- OK / FALLBACK 状态 -->
         <section v-else class="panel ai-report-card">
-          <!-- 头部状态标签 -->
+          <!-- 头部状态标签（去除彩色背景） -->
           <div class="ai-report-header">
             <div class="ai-tags">
-              <span v-if="aiReport.status === 'OK'" class="status-badge" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd;">AI 生成 ({{ aiReport.llm.model }})</span>
-              <span v-else class="status-badge" style="background:#fef3c7; color:#b45309; border:1px solid #fcd34d;">规则版 (降级)</span>
-              <span v-if="aiReport.cached" class="status-badge" style="background:#f3f4f6; color:#4b5563; border:1px solid #d1d5db;">命中缓存</span>
-              <span class="panel-description" style="margin-left: 12px;">生成于 {{ aiReport.generated_at }}</span>
+              <span class="tag-plain">规则版</span>
+              <span v-if="aiReport.cached" class="tag-plain">缓存</span>
+              <span class="text-muted">生成于 {{ aiReport.generated_at }}</span>
             </div>
             <div class="ai-kpi-brief">
               合格率 {{ aiReport.kpi.qualified_rate_pct }}% | 不良率 {{ aiReport.kpi.defect_rate_pct }}%
             </div>
           </div>
-          <p v-if="aiReport.status === 'FALLBACK' && aiReport.llm.error" class="ai-fallback-reason">
-            (模型不可用原因：{{ aiReport.llm.error.message }})
-          </p>
 
-          <!-- 总体评价 -->
           <div class="ai-section">
             <h3 class="ai-section-title">总体评价</h3>
             <p class="ai-summary">{{ aiReport.narrative.summary }}</p>
           </div>
 
-          <!-- 关键发现 -->
+          <!-- 关键发现（去掉彩色圆点） -->
           <div class="ai-section" v-if="aiReport.findings && aiReport.findings.length > 0">
             <h3 class="ai-section-title">关键发现</h3>
             <ul class="ai-list">
               <li v-for="f in aiReport.findings" :key="f.id" class="ai-list-item">
-                <span class="severity-dot" :style="{ backgroundColor: getSeverityColor(f.severity) }"></span>
-                <strong>[{{ f.severity.toUpperCase() }}]</strong> {{ f.title }}
+                <span class="text-tag">[{{ formatSeverity(f.severity) }}]</span> {{ f.title }}
               </li>
             </ul>
           </div>
@@ -409,18 +376,18 @@ onBeforeUnmount(() => {
             <ul class="ai-list">
               <li v-for="(h, idx) in aiReport.narrative.root_cause_hypotheses" :key="idx" class="ai-list-item">
                 {{ h.hypothesis }} 
-                <span class="ai-badge-conf">置信度：{{ h.confidence }}</span>
+                <span class="tag-plain">置信度：{{ h.confidence }}</span>
               </li>
             </ul>
           </div>
 
-          <!-- 操作建议 -->
+          <!-- 操作建议（P1/P2/P3 统一变灰） -->
           <div class="ai-section" v-if="aiReport.narrative.actions && aiReport.narrative.actions.length > 0">
             <h3 class="ai-section-title">操作建议</h3>
             <ul class="ai-list">
               <li v-for="(a, idx) in aiReport.narrative.actions" :key="idx" class="ai-list-item">
-                <span class="ai-badge-priority" :class="'p-' + a.priority.toLowerCase()">{{ a.priority }}</span>
-                <strong>【{{ a.target_role }}】</strong> {{ a.action }}
+                <span class="tag-plain">{{ a.priority }}</span>
+                <span class="text-tag">【{{ a.target_role }}】</span> {{ a.action }}
               </li>
             </ul>
           </div>
@@ -437,7 +404,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
 
-          <!-- 底部耗时信息 -->
           <div class="ai-footer">
             耗时：采集 {{ (aiReport.timings_ms.collect / 1000).toFixed(1) }} 秒 · 
             模型 {{ (aiReport.timings_ms.llm / 1000).toFixed(1) }} 秒 · 
@@ -446,12 +412,10 @@ onBeforeUnmount(() => {
         </section>
       </div>
       
-      <!-- 尚未生成过 -->
       <div v-else class="simple-error-container" style="color: #6b7280;">
         <p>该范围尚未生成过简报，请点击上方“生成简报”按钮。</p>
       </div>
     </div>
-
   </main>
 </template>
 
@@ -462,78 +426,97 @@ body { display: block; background: #f3f6fb; }
 </style>
 
 <style scoped>
-/* 样式没变，直接沿用你之前的即可 */
+/* ================= 全局统一基础样式 ================= */
 .dashboard-page, .dashboard-page * { box-sizing: border-box; }
-.dashboard-page { min-height: 100vh; padding: 24px; background: #f3f6fb; color: #1f2937; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; line-height: 1.5; }
+.dashboard-page { min-height: 100vh; padding: 24px; background: #f8fafc; color: #1e293b; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; font-size: 14px; line-height: 1.5; }
 .dashboard-content { max-width: 1440px; margin: 0 auto; }
+h1 { margin: 0; font-size: 24px; font-weight: 600; color: #0f172a; }
+h2 { margin: 0; font-size: 16px; font-weight: 600; color: #0f172a; }
+h3 { margin: 0; font-size: 14px; font-weight: 600; color: #334155; }
+p { margin: 0; }
+
 .page-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
-.page-header h1 { margin: 0; font-size: 26px; line-height: 1.4; }
-.page-description { margin: 8px 0 0; color: #6b7280; font-size: 14px; }
-.top-nav { max-width: 1440px; margin: 0 auto 24px auto; display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 12px 24px; border-radius: 12px; box-shadow: 0 2px 8px rgb(0 0 0 / 4%); }
-.logo { font-size: 20px; font-weight: bold; color: #1f2937; }
-.tabs { display: flex; gap: 12px; }
-.tab-btn { padding: 8px 20px; font-size: 15px; font-weight: 500; border: none; border-radius: 8px; cursor: pointer; background: transparent; color: #6b7280; transition: all 0.2s; }
-.tab-btn:hover { background: #f3f4f6; color: #1f2937; }
-.tab-btn.active { background: #3b82f6; color: #fff; box-shadow: 0 2px 4px rgb(59 130 246 / 30%); }
+.page-description { margin-top: 6px; color: #64748b; font-size: 13px; }
+.text-muted { color: #64748b; font-size: 13px; }
+.text-tag { font-weight: 500; color: #334155; }
+
+/* 顶部导航 */
+.top-nav { max-width: 1440px; margin: 0 auto 24px auto; display: flex; justify-content: space-between; align-items: center; background: #fff; padding: 12px 24px; border-radius: 8px; border: 1px solid #e2e8f0; }
+.logo { font-size: 18px; font-weight: 600; color: #0f172a; }
+.tabs { display: flex; gap: 8px; }
+.tab-btn { padding: 8px 16px; font-size: 14px; border: none; border-radius: 6px; cursor: pointer; background: transparent; color: #64748b; transition: all 0.2s; }
+.tab-btn:hover { background: #f1f5f9; color: #0f172a; }
+.tab-btn.active { background: #e2e8f0; color: #0f172a; font-weight: 600; }
+
+/* 卡片与面板 */
 .cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 24px; }
-.card, .panel { min-width: 0; padding: 20px; border: 1px solid #e5e7eb; border-radius: 12px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 4%); }
-.card-label { margin: 0 0 8px; color: #6b7280; font-size: 14px; font-weight: 500; }
-.card-value { font-size: 34px; font-weight: 700; line-height: 1.3; font-variant-numeric: tabular-nums; }
-.card-unit { margin-left: 4px; color: #6b7280; font-size: 14px; font-weight: 400; }
-.text-blue { color: #2563eb; } .text-green { color: #047857; } .text-red { color: #dc2626; }
+.card, .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; }
+.card-label { color: #64748b; font-size: 13px; margin-bottom: 8px; }
+.card-value { font-size: 28px; font-weight: 600; color: #0f172a; }
+.card-unit { font-size: 13px; color: #64748b; font-weight: normal; margin-left: 4px; }
+.text-blue { color: #2563eb; } .text-green { color: #16a34a; } .text-red { color: #dc2626; }
 .panel { margin-bottom: 24px; }
-.panel-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 16px; }
-.panel-header h2 { margin: 0; font-size: 18px; }
-.panel-description { color: #6b7280; font-size: 13px; }
-.chart-wrapper { position: relative; } .chart { width: 100%; height: 360px; }
-.chart-empty { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; color: #6b7280; font-size: 14px; }
+.panel-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+
+/* 图表 */
+.chart-wrapper { position: relative; } .chart { width: 100%; height: 320px; }
+.chart-empty { position: absolute; inset: 0; display: grid; place-items: center; color: #94a3b8; }
+
+/* 表格 */
 .table-wrapper { overflow-x: auto; }
-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 14px; }
-th, td { padding: 14px 12px; border-bottom: 1px solid #e5e7eb; text-align: left; white-space: nowrap; }
-th { background: #f9fafb; color: #4b5563; font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td { padding: 12px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+th { color: #64748b; font-weight: 500; background: #f8fafc; }
 .numeric { text-align: right; font-variant-numeric: tabular-nums; }
-.cell-code { font-family: Consolas, 'Courier New', monospace; }
-.grade-text { font-weight: 700; }
-.table-empty { padding: 40px 12px; color: #6b7280; text-align: center; }
-.status-badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; display: inline-block; }
-.grade-select { padding: 6px 12px; border: 1px solid #d1d5db; border-radius: 6px; background-color: #fff; color: #374151; font-size: 14px; cursor: pointer; outline: none; }
-.grade-select:focus { border-color: #3b82f6; }
-.pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid #f3f4f6; }
-.page-info { color: #6b7280; font-size: 14px; } .page-buttons { display: flex; gap: 8px; }
-.page-btn { padding: 6px 16px; background: #fff; border: 1px solid #d1d5db; border-radius: 6px; color: #374151; cursor: pointer; transition: all 0.2s; font-size: 14px; }
-.page-btn:hover:not(:disabled) { background: #f3f4f6; border-color: #9ca3af; }
-.page-btn:disabled { background: #f9fafb; color: #d1d5db; cursor: not-allowed; border-color: #e5e7eb; }
-.loading-container { display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 60vh; color: #6b7280; font-size: 18px; }
-.spinner { width: 40px; height: 40px; border: 4px solid #e5e7eb; border-top-color: #3b82f6; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
+.cell-code { font-family: Consolas, monospace; color: #334155; }
+.table-empty { padding: 40px; text-align: center; color: #94a3b8; }
+.status-badge { color: #475569; border: 1px solid #cbd5e1; padding: 2px 8px; border-radius: 4px; font-size: 12px; }
+
+/* 筛选与分页 */
+.grade-select { padding: 6px 12px; border: 1px solid #cbd5e1; border-radius: 6px; background: #fff; color: #334155; font-size: 13px; outline: none; }
+.grade-select:focus { border-color: #94a3b8; }
+.pagination { display: flex; justify-content: space-between; align-items: center; margin-top: 16px; padding-top: 16px; border-top: 1px solid #e2e8f0; }
+.page-info { color: #64748b; font-size: 13px; }
+.page-buttons { display: flex; gap: 8px; }
+.page-btn { padding: 6px 12px; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; color: #334155; cursor: pointer; font-size: 13px; }
+.page-btn:hover:not(:disabled) { background: #f1f5f9; }
+.page-btn:disabled { background: #f8fafc; color: #cbd5e1; cursor: not-allowed; }
+
+/* 加载与报错 */
+.loading-container { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 40vh; color: #64748b; }
+.spinner { width: 32px; height: 32px; border: 3px solid #e2e8f0; border-top-color: #64748b; border-radius: 50%; animation: spin 1s linear infinite; margin-bottom: 16px; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.table-loading { display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 60px 0; color: #3b82f6; font-size: 15px; gap: 12px; }
-.simple-error-container { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 50vh; }
-.error-text { color: #dc2626; font-size: 16px; margin-bottom: 20px; text-align: center; }
-.simple-error-btn { background: #dc2626; color: #fff; border: none; padding: 8px 24px; font-size: 14px; border-radius: 6px; cursor: pointer; }
+.table-loading { display: flex; flex-direction: column; align-items: center; padding: 40px 0; color: #64748b; gap: 12px; }
+.simple-error-container { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 40vh; }
+.error-text { color: #dc2626; margin-bottom: 20px; font-size: 14px; }
+.simple-error-btn { background: #dc2626; color: #fff; border: none; padding: 8px 20px; font-size: 13px; border-radius: 6px; cursor: pointer; }
+
+/* ================= AI 简报极简样式 ================= */
 .ai-toolbar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; }
-.ai-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 14px; color: #374151; }
-.ai-disclaimer { margin: 12px 0 0 0; font-size: 12px; color: #9ca3af; }
-.primary-btn { background: #3b82f6; color: #fff; border: none; padding: 8px 20px; border-radius: 6px; cursor: pointer; font-weight: 500; transition: 0.2s; }
-.primary-btn:hover:not(:disabled) { background: #2563eb; }
-.primary-btn:disabled { background: #93c5fd; cursor: not-allowed; }
-.secondary-btn { background: #fff; color: #374151; border: 1px solid #d1d5db; padding: 8px 20px; border-radius: 6px; cursor: pointer; transition: 0.2s; }
-.secondary-btn:hover:not(:disabled) { background: #f3f4f6; }
-.ai-report-card { padding: 32px; }
-.ai-report-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #f3f4f6; padding-bottom: 16px; margin-bottom: 24px; }
+.ai-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ai-disclaimer { margin-top: 12px; font-size: 12px; color: #94a3b8; }
+.primary-btn { background: #0f172a; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.primary-btn:hover:not(:disabled) { background: #334155; }
+.primary-btn:disabled { background: #94a3b8; cursor: not-allowed; }
+.secondary-btn { background: #fff; color: #334155; border: 1px solid #cbd5e1; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.secondary-btn:hover:not(:disabled) { background: #f1f5f9; }
+
+.ai-report-card { padding: 24px; }
+.ai-report-header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #e2e8f0; padding-bottom: 16px; margin-bottom: 20px; }
 .ai-tags { display: flex; align-items: center; gap: 8px; }
-.ai-kpi-brief { font-size: 15px; font-weight: bold; color: #1f2937; }
-.ai-fallback-reason { font-size: 13px; color: #b45309; margin-top: -16px; margin-bottom: 24px; }
+.ai-kpi-brief { font-size: 14px; font-weight: 500; color: #0f172a; }
 .ai-section { margin-bottom: 24px; }
-.ai-section-title { font-size: 16px; font-weight: 600; color: #374151; margin: 0 0 12px 0; display: flex; align-items: center; gap: 8px; }
-.ai-summary { font-size: 15px; line-height: 1.7; color: #1f2937; background: #f8fafc; padding: 16px; border-radius: 8px; margin: 0; }
+.ai-section-title { font-size: 14px; font-weight: 600; color: #0f172a; margin-bottom: 12px; }
+.ai-summary { background: #f8fafc; padding: 16px; border-radius: 6px; border: 1px solid #e2e8f0; color: #334155; line-height: 1.6; }
 .ai-list { list-style: none; padding: 0; margin: 0; }
-.ai-list-item { font-size: 14px; line-height: 1.6; margin-bottom: 8px; display: flex; align-items: flex-start; gap: 8px; }
+.ai-list-item { margin-bottom: 8px; display: flex; align-items: flex-start; gap: 8px; color: #334155; line-height: 1.5; }
 .ai-list-item:last-child { margin-bottom: 0; }
-.severity-dot { width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; }
-.ai-badge-conf { font-size: 12px; background: #e5e7eb; color: #4b5563; padding: 2px 6px; border-radius: 4px; margin-left: 8px; vertical-align: middle; }
-.ai-badge-priority { font-size: 12px; font-weight: bold; padding: 2px 6px; border-radius: 4px; margin-right: 4px; flex-shrink: 0; }
-.p-p1 { background: #fecaca; color: #991b1b; } .p-p2 { background: #fef3c7; color: #b45309; } .p-p3 { background: #e5e7eb; color: #374151; }
+
+/* 纯灰阶标签，彻底干掉彩色 */
+.tag-plain { font-size: 12px; color: #64748b; background: #f1f5f9; padding: 2px 8px; border-radius: 4px; border: 1px solid #e2e8f0; white-space: nowrap; }
+
 .ai-flex-row { display: flex; gap: 24px; margin-bottom: 24px; }
-.ai-footer { border-top: 1px solid #f3f4f6; padding-top: 16px; font-size: 12px; color: #9ca3af; text-align: right; }
-@media (max-width: 768px) { .dashboard-page { padding: 16px; } .page-header { flex-direction: column; } .cards { grid-template-columns: 1fr; } .top-nav { flex-direction: column; gap: 12px; } .ai-toolbar { flex-direction: column; align-items: flex-start; } .ai-flex-row { flex-direction: column; } }
+.ai-footer { border-top: 1px solid #e2e8f0; padding-top: 16px; font-size: 12px; color: #94a3b8; text-align: right; }
+
+@media (max-width: 768px) { .dashboard-page { padding: 16px; } .page-header, .ai-toolbar, .ai-flex-row { flex-direction: column; align-items: flex-start; } .cards { grid-template-columns: 1fr; } }
 </style>

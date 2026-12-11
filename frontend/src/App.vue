@@ -290,7 +290,6 @@ async function fetchOrdersData() {
         params: { page: 1, page_size: 20 }
       })
     )
-render
     if (disposed) return
 
     if (!Array.isArray(result.items)) {
@@ -298,11 +297,11 @@ render
     }
 
     // 按工单编号升序展示，保留客户端排序兜底。
-  ordersData.value = result.items
-  .slice()
-  .sort((a, b) =>
-    (a.order_no ?? '').localeCompare(b.order_no ?? '')
-  )
+    ordersData.value = result.items
+      .slice()
+      .sort((a, b) =>
+        (a.order_no ?? '').localeCompare(b.order_no ?? '')
+      )
     ordersLoaded.value = true
   } catch (error) {
     if (!disposed) ordersError.value = getErrorMessage(error)

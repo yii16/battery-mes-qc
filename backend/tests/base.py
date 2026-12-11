@@ -17,7 +17,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.config import settings  # noqa: E402
-from app.db.indexes import CURVE_COLLECTION, OUTBOX_COLLECTION, TEMPLATE_COLLECTION  # noqa: E402
+from app.db.indexes import AI_BRIEF_COLLECTION, CURVE_COLLECTION, OUTBOX_COLLECTION, TEMPLATE_COLLECTION  # noqa: E402
 from app.db.indexes import ensure_indexes  # noqa: E402
 from app.db.mongodb import mongodb  # noqa: E402
 
@@ -31,7 +31,9 @@ FORBIDDEN_DATABASES = {
     "config"
 }
 
-COLLECTIONS = (CURVE_COLLECTION, TEMPLATE_COLLECTION, OUTBOX_COLLECTION)
+COLLECTIONS = (
+    CURVE_COLLECTION, TEMPLATE_COLLECTION, OUTBOX_COLLECTION, AI_BRIEF_COLLECTION
+)
 
 _VASTBASE_ORIGINAL_IS_CONFIGURED = None
 

@@ -9,6 +9,7 @@ from app.core.responses import register_exception_handlers, success
 from app.db.mongodb import mongodb
 from app.db.vastbase import vastbase
 from app.routers import (  # noqa: F401  路由注册清单
+    ai,              # A：AI 质量简报（只读聚合 → LLM → 简报，落 MongoDB ai_briefings）
     base_data,       # A：主数据（型号/规则/批次/机柜/通道）
     curve_refs,      # B：双库联动（引用登记/补偿/一致性）
     curves,          # B：曲线数据
@@ -55,6 +56,19 @@ async def lifespan(app: FastAPI):
             ", ".join(vastbase.missing_settings())
         )
 
+    # AI 简报：未启用或未配置时不阻止启动，接口只返回规则版简报
+    from app.ai.llm_client import describe_configuration
+
+    ai_config = describe_configuration()
+    if ai_config["problems"]:
+        logger.warning(
+            "AI 质量简报：%s；%s",
+            ai_config["mode"],
+            "；".join(ai_config["problems"])
+        )
+    else:
+        logger.info("AI 质量简报：%s", ai_config["mode"])
+
     yield
 
     mongodb.close()
@@ -88,7 +102,7 @@ app.add_middleware(
 )
 
 
-# 注册路由（B：MongoDB 业务；A：Vastbase 业务）
+# 注册路由（B：MongoDB 业务；A：Vastbase 业务与 AI 简报）
 app.include_router(health.router)
 app.include_router(curves.router)
 app.include_router(templates.router)
@@ -96,6 +110,7 @@ app.include_router(curve_refs.router)
 app.include_router(base_data.router)
 app.include_router(production.router)
 app.include_router(dashboard.router)
+app.include_router(ai.router)
 
 
 @app.get("/")

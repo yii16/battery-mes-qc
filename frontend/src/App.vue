@@ -94,8 +94,29 @@ function handleGradeChange() {
 async function fetchOrdersData() {
   ordersLoading.value = true
   try {
+<<<<<<< HEAD
     const res = await http.get('/orders', { params: { page: 1, page_size: 20 } })
     ordersData.value = res.items || []
+=======
+    const result = unwrapResponse(
+      await http.get('/orders', {
+        params: { page: 1, page_size: 20 }
+      })
+    )
+    if (disposed) return
+
+    if (!Array.isArray(result.items)) {
+      throw new Error('工单接口缺少 items 数组')
+    }
+
+    // 按工单编号升序展示，保留客户端排序兜底。
+    ordersData.value = result.items
+      .slice()
+      .sort((a, b) =>
+        (a.order_no ?? '').localeCompare(b.order_no ?? '')
+      )
+    ordersLoaded.value = true
+>>>>>>> 90850e5b69587c73ccfee18d29afac3e28f957c4
   } catch (error) {
     console.error('获取工单失败', error)
   } finally {

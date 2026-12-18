@@ -1,24 +1,27 @@
-# 忽略环境变量与密码文件
+# Environment variables
 .env
 .env.local
+backend/.env
+# 本地环境变量备份（可能含密钥，保留在本地但禁止提交）
+backend/.env.backup
 
-# 忽略Python编译缓存
+# Python
 __pycache__/
-*.pyc
-*.pyo
+*.py[cod]
 venv/
 .venv/
 
-# 忽略前端依赖
+# Frontend
 node_modules/
 dist/
 
-# 忽略大文件或数据库备份
+# Database and data files
 *.dmp
 *.csv
 *.log
 
-# 忽略IDE配置文件
+# IDE
 .vscode/
 .idea/
 *.swp
+!data/samples/*.csv

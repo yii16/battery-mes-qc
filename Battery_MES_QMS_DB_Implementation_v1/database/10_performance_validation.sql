@@ -7,6 +7,9 @@ ANALYZE mes_cell_instance;
 ANALYZE mes_channel_bind_log;
 ANALYZE qms_inspection_result;
 
+--DROP INDEX idx_cell_batch_no;
+--CREATE INDEX idx_cell_batch_no ON mes_cell_instance(batch_no);
+
 -- 1) 按批次查询电芯
 EXPLAIN ANALYZE
 SELECT cell_code,current_step,created_at
@@ -14,6 +17,12 @@ FROM mes_cell_instance
 WHERE batch_no='BATCH-DEMO-001'
 ORDER BY cell_code
 LIMIT 100;
+
+
+-- 测试有无索引查询的性能
+EXPLAIN ANALYZE 
+SELECT COUNT(*) FROM mes_cell_instance WHERE batch_no='BATCH-DEMO-001';
+
 
 -- 2) 电芯完整追溯 JOIN
 EXPLAIN ANALYZE
@@ -32,6 +41,9 @@ FROM qms_inspection_result i
 JOIN mes_cell_instance c ON c.cell_code=i.cell_code
 WHERE c.batch_no='BATCH-DEMO-001' AND i.is_final=TRUE
 GROUP BY allocated_grade;
+
+--DROP INDEX idx_inspection_disposal;
+--CREATE INDEX idx_inspection_disposal ON qms_inspection_result(disposal_action) WHERE disposal_action <> 'PASS';
 
 -- 4) 不良品列表
 EXPLAIN ANALYZE

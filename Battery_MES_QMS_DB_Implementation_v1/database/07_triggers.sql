@@ -3,22 +3,20 @@
 -- 2) 电芯状态机：INIT -> FORMATION -> AGING -> GRADING -> INSPECTED -> SORTED。
 -- 3) 审计：记录质检判定与分选规则的关键 UPDATE。
 
+-- 1) 工单状态机触发器
 CREATE OR REPLACE FUNCTION fn_guard_order_status()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 BEGIN
   IF NEW.order_status = OLD.order_status THEN
     RETURN NEW;
   END IF;
-
   IF NOT (
     (OLD.order_status='CREATED' AND NEW.order_status='RELEASED') OR
     (OLD.order_status='RELEASED' AND NEW.order_status='PROD') OR
     (OLD.order_status='PROD' AND NEW.order_status='DONE')
   ) THEN
-    RAISE EXCEPTION 'Invalid order status transition: % -> %',
-      OLD.order_status,NEW.order_status;
+    RAISE EXCEPTION 'Invalid order status transition: % -> %', OLD.order_status,NEW.order_status;
   END IF;
-
   IF NEW.order_status='PROD' AND NEW.start_time IS NULL THEN
     NEW.start_time := CURRENT_TIMESTAMP;
   END IF;
@@ -37,19 +35,26 @@ CREATE TRIGGER trg_guard_order_status
 BEFORE UPDATE OF order_status ON mes_production_order
 FOR EACH ROW EXECUTE FUNCTION fn_guard_order_status();
 
+-- 2) 电芯状态机触发器 (已替换 array_position，兼容老版本)
 CREATE OR REPLACE FUNCTION fn_guard_cell_step()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE
-  v_old INT;
-  v_new INT;
-  v_steps TEXT[] := ARRAY['INIT','FORMATION','AGING','GRADING','INSPECTED','SORTED'];
+  v_old_step INT := 0;
+  v_new_step INT := 0;
 BEGIN
   IF NEW.current_step=OLD.current_step THEN RETURN NEW; END IF;
-  v_old := array_position(v_steps,OLD.current_step);
-  v_new := array_position(v_steps,NEW.current_step);
-  IF v_old IS NULL OR v_new IS NULL OR v_new <> v_old+1 THEN
-    RAISE EXCEPTION 'Invalid cell step transition: % -> %',
-      OLD.current_step,NEW.current_step;
+  
+  v_old_step := CASE OLD.current_step
+    WHEN 'INIT' THEN 1 WHEN 'FORMATION' THEN 2 WHEN 'AGING' THEN 3
+    WHEN 'GRADING' THEN 4 WHEN 'INSPECTED' THEN 5 WHEN 'SORTED' THEN 6
+    ELSE 0 END;
+  v_new_step := CASE NEW.current_step
+    WHEN 'INIT' THEN 1 WHEN 'FORMATION' THEN 2 WHEN 'AGING' THEN 3
+    WHEN 'GRADING' THEN 4 WHEN 'INSPECTED' THEN 5 WHEN 'SORTED' THEN 6
+    ELSE 0 END;
+
+  IF v_old_step = 0 OR v_new_step = 0 OR v_new_step <> v_old_step + 1 THEN
+    RAISE EXCEPTION 'Invalid cell step transition: % -> %', OLD.current_step, NEW.current_step;
   END IF;
   RETURN NEW;
 END;
@@ -60,6 +65,7 @@ CREATE TRIGGER trg_guard_cell_step
 BEFORE UPDATE OF current_step ON mes_cell_instance
 FOR EACH ROW EXECUTE FUNCTION fn_guard_cell_step();
 
+-- 3) 审计触发器
 CREATE OR REPLACE FUNCTION fn_audit_row_update()
 RETURNS TRIGGER LANGUAGE plpgsql AS $$
 DECLARE

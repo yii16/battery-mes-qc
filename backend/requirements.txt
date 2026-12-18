@@ -1,0 +1,33 @@
+﻿# Battery MES+QMS 后端依赖（Python 3.9）
+# 安装：.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
+#
+# 说明：本文件此前被保存为 UTF-16，导致 pip / 编辑器读取乱码，现已统一为 UTF-8。
+# 测试使用标准库 unittest，不额外依赖 pytest/httpx。
+
+annotated-doc==0.0.5
+annotated-types==0.7.0
+anyio==4.12.1
+click==8.1.8
+colorama==0.4.6
+dnspython==2.7.0
+exceptiongroup==1.3.1
+faker==37.12.0
+fastapi==0.128.8
+h11==0.16.0
+idna==3.20
+numpy==2.0.2
+pandas==2.3.3
+psycopg2-binary==2.9.12
+pydantic==2.13.5
+pydantic-core==2.46.5
+pydantic-settings==2.11.0
+pymongo==4.18.3
+python-dateutil==3.0.0
+python-dotenv==1.2.1
+pytz==2026.6
+six==1.17.0
+starlette==0.49.3
+typing-extensions==4.16.0
+typing-inspection==0.4.2
+tzdata==2026.6
+uvicorn==0.39.0

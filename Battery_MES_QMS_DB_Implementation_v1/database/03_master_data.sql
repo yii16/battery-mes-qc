@@ -51,3 +51,12 @@ VALUES
 ON CONFLICT (rule_id) DO NOTHING;
 
 -- REJECT 作为未命中任何合格档位时的默认结果，不需要宽泛阈值规则。
+
+
+-- 补充业务用户
+INSERT INTO sys_user (user_id, username, password_hash, real_name, role_id)
+VALUES
+('USER-001','zhengxinyi','240bd6a7a97cd6c8e6a8b8d43fb6d6f5e9b1c3b7c8a2f4d6e8a0b2c4d6f8a0b2','zxy','ROLE-ADMIN'),
+('USER-002','xuebingrui','240bd6a7a97cd6c8e6a8b8d43fb6d6f5e9b1c3b7c8a2f4d6e8a0b2c4d6f8a0b2','xbr','ROLE-QC'),
+('USER-003','taolisi',   '240bd6a7a97cd6c8e6a8b8d43fb6d6f5e9b1c3b7c8a2f4d6e8a0b2c4d6f8a0b2','tls','ROLE-LEADER')
+ON CONFLICT (user_id) DO NOTHING;

@@ -53,6 +53,9 @@ const cellCodeSearch = ref('')
 const lastGoodGrade = ref('')
 const lastGoodSearch = ref('')
 
+const lastGoodPage = ref(1)
+const lastGoodPageSize = ref(20)
+
 let tableRequestId = 0
 
 // ================= 工单 =================
@@ -77,9 +80,15 @@ const aiLoading = ref(false)
 const aiErrorMsg = ref('')
 const aiErrorSource = ref('')
 const aiReport = ref(null)
+
 const aiHistory = ref([])
 const aiHistoryLoading = ref(false)
+const aiHistoryPage = ref(1)
+const aiHistoryPageSize = ref(10)
+const aiHistoryTotal = ref(0)
+const aiHistoryPages = ref(0)
 const showAiHistory = ref(false)
+
 const aiStatus = ref(null)
 const expandedFindingId = ref(null)
 const expandedAiCard = ref('')
@@ -182,6 +191,7 @@ async function fetchTable() {
 
     const inspections = await http.get('/inspections', { params })
     if (reqId !== tableRequestId) return
+
     totalItems.value = inspections.total || 0
     totalPages.value = inspections.pages || 0
     dashboardData.value.results = (inspections.items || []).map(item => ({
@@ -195,18 +205,21 @@ async function fetchTable() {
       grade: item.allocated_grade === 'REJECT' ? '报废'
         : item.allocated_grade === 'C' ? 'C级（降级）' : item.allocated_grade + '级',
     }))
+
     lastGoodGrade.value = selectedGrade.value
     lastGoodSearch.value = cellCodeSearch.value
+    lastGoodPage.value = currentPage.value
+    lastGoodPageSize.value = pageSize.value
     tableLoaded.value = true
   } catch (error) {
     if (reqId !== tableRequestId) return
-    // R8：失败回退到上次成功条件
-    if (selectedGrade.value !== lastGoodGrade.value) {
-      selectedGrade.value = lastGoodGrade.value
-    }
-    if (cellCodeSearch.value !== lastGoodSearch.value) {
-      cellCodeSearch.value = lastGoodSearch.value
-    }
+
+    // R8：失败回退到上次成功的筛选/搜索/分页条件；保留上次表格数据
+    if (selectedGrade.value !== lastGoodGrade.value) selectedGrade.value = lastGoodGrade.value
+    if (cellCodeSearch.value !== lastGoodSearch.value) cellCodeSearch.value = lastGoodSearch.value
+    if (currentPage.value !== lastGoodPage.value) currentPage.value = lastGoodPage.value
+    if (pageSize.value !== lastGoodPageSize.value) pageSize.value = lastGoodPageSize.value
+
     tableError.value = toFriendlyError(error)
   } finally {
     if (reqId === tableRequestId) tableLoading.value = false
@@ -473,15 +486,20 @@ async function generateAiReport(forceRefresh = false) {
   }
 }
 
-async function loadAiHistory() {
+async function loadAiHistory(page = 1) {
   aiHistoryLoading.value = true
+  aiHistoryPage.value = page
   try {
-    const params = { page: 1, page_size: 20 }
+    const params = { page, page_size: aiHistoryPageSize.value }
     if (aiScope.value === 'batch' && aiBatchNo.value) params.batch_no = aiBatchNo.value
     const res = await http.get('/ai/quality-report', { params })
     aiHistory.value = res.items || []
+    aiHistoryTotal.value = res.total || 0
+    aiHistoryPages.value = res.pages || 0
   } catch {
     aiHistory.value = []
+    aiHistoryTotal.value = 0
+    aiHistoryPages.value = 0
   } finally {
     aiHistoryLoading.value = false
   }
@@ -503,6 +521,15 @@ function formatSeverity(s) {
   return { high: '高', medium: '中', low: '低', info: '信息' }[s] || s
 }
 
+function getSeverityColor(s) {
+  return {
+    high: '#dc2626',
+    medium: '#d97706',
+    low: '#10b981',
+    info: '#6e6e73',
+  }[s] || '#6e6e73'
+}
+
 function toggleFinding(id) {
   expandedFindingId.value = expandedFindingId.value === id ? null : id
 }
@@ -521,7 +548,10 @@ watch([aiScope, aiBatchNo], () => {
   aiReport.value = null
   aiErrorMsg.value = ''
   expandedAiCard.value = ''
-  if (activeTab.value === 'ai') fetchLatestAiReport()
+  if (activeTab.value === 'ai') {
+    fetchLatestAiReport()
+    if (showAiHistory.value) loadAiHistory(1)
+  }
 })
 
 watch(() => aiReport.value?.brief_id, () => {
@@ -742,6 +772,10 @@ onBeforeUnmount(() => {
             <div class="overview-title">
   <h2 class="overview-brand">电池 MES</h2>
   <p class="overview-sub">质检系统</p>
+  <p class="overview-desc">
+    面向电芯化成分容与分选质检的一体化平台。<br />
+    覆盖生产总览、工单流转、电芯追溯与 AI 质量诊断。
+  </p>
 </div>
 
             <div class="overview-chart">
@@ -775,7 +809,7 @@ onBeforeUnmount(() => {
           <div class="overview-blocks">
             <!-- 日趋势 -->
             <div class="card block-card span-7" :class="{ expanded: isExpanded('daily') }">
-              <button class="block-head" @click="togglePanel('daily')">
+              <button class="block-head" :aria-expanded="isExpanded('daily')" aria-label="展开或收起日产量与不良率趋势" @click="togglePanel('daily')">
                 <span class="block-title">日产量与不良率趋势</span>
                 <span class="block-toggle">{{ isExpanded('daily') ? '收起' : '展开' }}</span>
               </button>
@@ -805,7 +839,7 @@ onBeforeUnmount(() => {
 
             <!-- 机柜 -->
             <div class="card block-card span-5" :class="{ expanded: isExpanded('cabinets') }">
-              <button class="block-head" @click="togglePanel('cabinets')">
+              <button class="block-head" :aria-expanded="isExpanded('cabinets')" aria-label="展开或收起机柜通道状态" @click="togglePanel('cabinets')">
                 <span class="block-title">机柜通道状态</span>
                 <span class="block-toggle">{{ isExpanded('cabinets') ? '收起' : '展开' }}</span>
               </button>
@@ -850,7 +884,7 @@ onBeforeUnmount(() => {
 
             <!-- 不良清单 -->
             <div class="card block-card span-5" :class="{ expanded: isExpanded('defects') }">
-              <button class="block-head" @click="togglePanel('defects')">
+              <button class="block-head" :aria-expanded="isExpanded('defects')" aria-label="展开或收起不良清单" @click="togglePanel('defects')">
                 <span class="block-title">不良清单</span>
                 <span class="block-toggle">{{ isExpanded('defects') ? '收起' : '展开' }}</span>
               </button>
@@ -903,7 +937,7 @@ onBeforeUnmount(() => {
 
             <!-- 分选明细 -->
             <div class="card block-card span-7" :class="{ expanded: isExpanded('results') }">
-              <button class="block-head" @click="togglePanel('results')">
+              <button class="block-head" :aria-expanded="isExpanded('results')" aria-label="展开或收起分选结果明细" @click="togglePanel('results')">
                 <span class="block-title">分选结果明细</span>
                 <span class="block-toggle">{{ isExpanded('results') ? '收起' : '展开' }}</span>
               </button>
@@ -1083,7 +1117,10 @@ onBeforeUnmount(() => {
               <option value="batch">指定批次</option>
               <option value="global">全局</option>
             </select>
-            <input v-if="aiScope === 'batch'" v-model="aiBatchNo" class="input" style="width: 180px" placeholder="批次号" />
+            <select v-if="aiScope === 'batch'" v-model="aiBatchNo" class="select">
+  <option v-for="b in batchOptions" :key="b.batch_no" :value="b.batch_no">{{ b.batch_no }}</option>
+  <option v-if="!batchOptions.some(b => b.batch_no === aiBatchNo)" :value="aiBatchNo">{{ aiBatchNo }}</option>
+</select>
             <label class="field-label">当前用户</label>
             <select v-model="aiUser" class="select">
               <option value="USER-001">USER-001 管理员</option>
@@ -1105,17 +1142,36 @@ onBeforeUnmount(() => {
         <p class="muted" style="margin-top:10px">内容由大模型或规则引擎生成，仅供参考，不构成最终质量判定。</p>
 
         <div v-if="showAiHistory" class="ai-history">
-          <div v-if="aiHistoryLoading" class="center-state small" role="status"><div class="spinner"></div><p>加载历史</p></div>
-          <div v-else-if="aiHistory.length === 0" class="empty-cell">暂无历史简报</div>
-          <div v-else class="history-list">
-            <button v-for="h in aiHistory" :key="h.brief_id" class="history-item" @click="loadAiBriefById(h.brief_id)">
-              <span class="tag">{{ h.status === 'OK' ? 'AI' : '规则' }}</span>
-              <span class="mono">{{ h.brief_id }}</span>
-              <span class="muted">{{ formatDateTime(h.generated_at) }}</span>
-              <span class="history-summary">{{ h.summary }}</span>
-            </button>
-          </div>
-        </div>
+  <div class="ai-history-head">
+    <span class="muted">历史简报 · 共 {{ aiHistoryTotal }} 条</span>
+    <div class="inline">
+      <button
+        class="btn small"
+        :disabled="aiHistoryPage <= 1 || aiHistoryLoading"
+        @click="loadAiHistory(aiHistoryPage - 1)"
+      >上一页</button>
+      <span class="muted">第 {{ aiHistoryPage }} / {{ aiHistoryPages || 1 }} 页</span>
+      <button
+        class="btn small"
+        :disabled="aiHistoryPage >= aiHistoryPages || aiHistoryLoading"
+        @click="loadAiHistory(aiHistoryPage + 1)"
+      >下一页</button>
+    </div>
+  </div>
+
+  <div v-if="aiHistoryLoading" class="center-state small" role="status">
+    <div class="spinner"></div><p>加载历史</p>
+  </div>
+  <div v-else-if="aiHistory.length === 0" class="empty-cell">暂无历史简报</div>
+  <div v-else class="history-list">
+    <button v-for="h in aiHistory" :key="h.brief_id" class="history-item" @click="loadAiBriefById(h.brief_id)">
+      <span class="tag">{{ h.status === 'OK' ? 'AI' : '规则' }}</span>
+      <span class="mono">{{ h.brief_id }}</span>
+      <span class="muted">{{ formatDateTime(h.generated_at) }}</span>
+      <span class="history-summary">{{ h.summary }}</span>
+    </button>
+  </div>
+</div>
       </div>
 
       <div v-if="aiLoading && !aiReport" class="center-state" role="status"><div class="spinner"></div><p>正在生成简报</p></div>
@@ -1127,15 +1183,24 @@ onBeforeUnmount(() => {
       </div>
       <template v-else-if="aiReport">
         <div v-if="aiReport.status === 'NO_DATA'" class="card empty-panel">
-          <h2>当前范围暂无检测数据</h2>
+  <h2>
+    <span class="tag" style="margin-right: 8px; vertical-align: middle;">无数据</span>
+    当前范围暂无检测数据
+  </h2>
           <p class="muted">{{ aiReport.hint }}</p>
           <button v-if="aiScope === 'batch'" class="btn" @click="aiScope = 'global'">改用全局范围</button>
         </div>
 
-        <div v-else class="ai-grid" :key="aiReport.brief_id || aiReport.generated_at">
+        <div
+  v-else
+  class="ai-grid"
+  :class="{ 'is-loading': aiLoading }"
+  :key="aiReport.brief_id || aiReport.generated_at"
+>
+  <div v-if="aiLoading" class="ai-overlay">正在重新生成简报...</div>
           <!-- 总体评价 -->
           <div class="card ai-block span-7" :class="{ expanded: isAiExpanded('summary') }">
-            <button class="block-head" @click="toggleAiCard('summary')">
+            <button class="block-head" :aria-expanded="isAiExpanded('summary')" aria-label="展开或收起总体评价" @click="toggleAiCard('summary')">
               <span class="block-title">总体评价</span>
               <span class="block-toggle">{{ isAiExpanded('summary') ? '收起' : '展开' }}</span>
             </button>
@@ -1166,7 +1231,7 @@ onBeforeUnmount(() => {
 
           <!-- 概况 -->
           <div class="card ai-block span-5" :class="{ expanded: isAiExpanded('overview') }">
-            <button class="block-head" @click="toggleAiCard('overview')">
+            <button class="block-head" :aria-expanded="isAiExpanded('overview')" aria-label="展开或收起概况" @click="toggleAiCard('overview')">
               <span class="block-title">概况</span>
               <span class="block-toggle">{{ isAiExpanded('overview') ? '收起' : '展开' }}</span>
             </button>
@@ -1195,15 +1260,18 @@ onBeforeUnmount(() => {
 
           <!-- 关键发现 -->
           <div class="card ai-block span-5" :class="{ expanded: isAiExpanded('findings') }">
-            <button class="block-head" @click="toggleAiCard('findings')">
+            <button class="block-head" :aria-expanded="isAiExpanded('findings')" aria-label="展开或收起关键发现" @click="toggleAiCard('findings')">
               <span class="block-title">关键发现</span>
               <span class="block-toggle">{{ isAiExpanded('findings') ? '收起' : '展开' }}</span>
             </button>
             <div v-if="!isAiExpanded('findings')" class="block-preview" @click="toggleAiCard('findings')">
               <ul v-if="aiReport.findings?.length" class="preview-list">
                 <li v-for="f in aiReport.findings.slice(0, 2)" :key="f.id">
-                  <span class="tag">[{{ formatSeverity(f.severity) }}]</span>
-                  <span>{{ f.title }}</span>
+                 <span
+                   class="tag"
+                   :style="{ color: getSeverityColor(f.severity), borderColor: getSeverityColor(f.severity) }"
+                 >[{{ formatSeverity(f.severity) }}]</span>
+                 <span>{{ f.title }}</span>
                 </li>
               </ul>
               <div v-else class="muted">暂无关键发现</div>
@@ -1214,9 +1282,12 @@ onBeforeUnmount(() => {
               <ul v-if="aiReport.findings?.length" class="list">
                 <li v-for="f in aiReport.findings" :key="f.id">
                   <button class="finding-toggle" @click="toggleFinding(f.id)">
-                    <span class="tag">[{{ formatSeverity(f.severity) }}]</span>
-                    <span>{{ f.title }}</span>
-                  </button>
+  <span
+    class="tag"
+    :style="{ color: getSeverityColor(f.severity), borderColor: getSeverityColor(f.severity) }"
+  >[{{ formatSeverity(f.severity) }}]</span>
+  <span>{{ f.title }}</span>
+</button>
                   <div v-if="expandedFindingId === f.id" class="finding-evidence">
                     <pre>{{ JSON.stringify(f.evidence || {}, null, 2) }}</pre>
                   </div>
@@ -1228,7 +1299,7 @@ onBeforeUnmount(() => {
 
           <!-- 操作建议 -->
           <div class="card ai-block span-7" :class="{ expanded: isAiExpanded('actions') }">
-            <button class="block-head" @click="toggleAiCard('actions')">
+            <button class="block-head" :aria-expanded="isAiExpanded('actions')" aria-label="展开或收起操作建议" @click="toggleAiCard('actions')">
               <span class="block-title">操作建议</span>
               <span class="block-toggle">{{ isAiExpanded('actions') ? '收起' : '展开' }}</span>
             </button>
@@ -1255,7 +1326,7 @@ onBeforeUnmount(() => {
 
           <!-- 可能原因 -->
           <div class="card ai-block span-6" :class="{ expanded: isAiExpanded('hypotheses') }">
-            <button class="block-head" @click="toggleAiCard('hypotheses')">
+            <button class="block-head" :aria-expanded="isAiExpanded('hypotheses')" aria-label="展开或收起可能原因" @click="toggleAiCard('hypotheses')">
               <span class="block-title">可能原因（假设）</span>
               <span class="block-toggle">{{ isAiExpanded('hypotheses') ? '收起' : '展开' }}</span>
             </button>
@@ -1280,7 +1351,8 @@ onBeforeUnmount(() => {
 
           <!-- 风险与数据缺口 -->
           <div class="card ai-block span-6" :class="{ expanded: isAiExpanded('risks') }">
-            <button class="block-head" @click="toggleAiCard('risks')">
+            <button class="block-head" :aria-expanded="isAiExpanded('risks')" aria-label="展开或收起风险与数据缺口" @click="toggleAiCard('risks')">
+
               <span class="block-title">风险与数据缺口</span>
               <span class="block-toggle">{{ isAiExpanded('risks') ? '收起' : '展开' }}</span>
             </button>
@@ -1493,6 +1565,14 @@ h3 { margin: 0; font-size: 15px; font-weight: 600; color: #1d1d1f; }
   font-weight: 700;
   letter-spacing: -0.01em;
   color: #1d1d1f;
+}
+
+.overview-desc {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: #6e6e73;
+  max-width: 260px;
 }
 
 .overview-sub {
@@ -1723,6 +1803,22 @@ tr:hover td { background: #fbfbfd; }
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 24px;
 }
+
+.ai-grid { position: relative; }
+.ai-grid.is-loading .ai-block { opacity: 0.55; pointer-events: none; }
+.ai-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: grid;
+  place-items: center;
+  border-radius: 18px;
+  background: rgba(245, 245, 247, 0.72);
+  color: #1d1d1f;
+  font-size: 14px;
+  font-weight: 500;
+}
+
 .ai-block {
   padding: 0;
   overflow: hidden;
@@ -1797,6 +1893,15 @@ tr:hover td { background: #fbfbfd; }
 }
 .history-item:hover { border-color: #1d1d1f; background: #f5f5f7; }
 .history-summary { color: #6e6e73; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ai-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
 
 .finding-toggle {
   display: flex;

@@ -15,12 +15,27 @@ const selectedCurve = ref(null)
 const curveDetail = ref(null)
 const curveDetailLoading = ref(false)
 const curveDetailError = ref('')
+const curveAnalysis = ref(null)
 
 const chartRef = ref(null)
 let chart = null
 let resizeObserver = null
 
 const lifecycleSteps = ['INIT', 'FORMATION', 'AGING', 'GRADING', 'INSPECTED', 'SORTED']
+
+// 检测录入（演示，谨慎使用）
+const showInspectionForm = ref(false)
+const inspectionSubmitting = ref(false)
+const inspectionMsg = ref('')
+const inspectionError = ref('')
+const inspectionForm = ref({
+  cell_code: '',
+  actual_capacity: 268.5,
+  ocv1_voltage: 3.30,
+  ocv2_voltage: 3.2964,
+  acir_value: 0.16,
+  calculated_k_val: 0.15,
+})
 
 async function searchTrace() {
   const code = cellCode.value.trim()
@@ -30,7 +45,10 @@ async function searchTrace() {
   traceData.value = null
   curves.value = []
   curveDetail.value = null
+  curveAnalysis.value = null
   selectedCurve.value = null
+  if (chart) { chart.dispose(); chart = null }
+
   try {
     const data = await http.get(`/cells/${encodeURIComponent(code)}/trace`)
     traceData.value = data
@@ -39,6 +57,7 @@ async function searchTrace() {
     loading.value = false
     return
   }
+
   loading.value = false
   await loadCurves(code)
 }
@@ -67,31 +86,50 @@ async function selectCurve(curve) {
   curveDetailLoading.value = true
   curveDetailError.value = ''
   curveDetail.value = null
+  curveAnalysis.value = null
+  if (chart) { chart.dispose(); chart = null }
+
   try {
-    const detail = await http.get(`/curves/${curve.id}`, { params: { max_points: 2000 } })
+    const [detail, analysis] = await Promise.all([
+      http.get(`/curves/${curve.id}`, { params: { max_points: 2000 } }),
+      http.get(`/curves/${curve.id}/analysis`).catch(() => null),
+    ])
     curveDetail.value = detail
-    await nextTick()
-    renderCurveChart()
+    curveAnalysis.value = analysis
   } catch (error) {
     curveDetailError.value = error?.message || '曲线详情加载失败'
   } finally {
     curveDetailLoading.value = false
   }
+
+  await nextTick()
+  setTimeout(() => renderCurveChart(), 120)
 }
 
 async function renderCurveChart() {
   if (!chartRef.value || !curveDetail.value) return
+
   const [core, charts, components, renderers] = await Promise.all([
-    import('echarts/core'), import('echarts/charts'),
-    import('echarts/components'), import('echarts/renderers'),
+    import('echarts/core'),
+    import('echarts/charts'),
+    import('echarts/components'),
+    import('echarts/renderers'),
   ])
+
   core.use([
-    charts.LineChart, components.TooltipComponent, components.LegendComponent,
-    components.GridComponent, components.DataZoomComponent, renderers.CanvasRenderer,
+    charts.LineChart,
+    components.TooltipComponent,
+    components.LegendComponent,
+    components.GridComponent,
+    components.DataZoomComponent,
+    renderers.CanvasRenderer,
   ])
+
   if (chart) chart.dispose()
   chart = core.init(chartRef.value)
+
   const points = curveDetail.value.points || []
+
   chart.setOption({
     tooltip: {
       trigger: 'axis',
@@ -133,9 +171,42 @@ async function renderCurveChart() {
       { name: '温度 (℃)', type: 'line', yAxisIndex: 1, data: points.map(p => p.temperature_c), symbol: 'none', lineStyle: { color: '#3b82f6', width: 2 } },
     ],
   })
+
   if (typeof ResizeObserver !== 'undefined' && !resizeObserver && chartRef.value) {
     resizeObserver = new ResizeObserver(() => chart?.resize())
     resizeObserver.observe(chartRef.value)
+  }
+}
+
+function openInspectionForm() {
+  inspectionForm.value.cell_code = traceData.value?.cell?.cell_code || cellCode.value.trim()
+  inspectionMsg.value = ''
+  inspectionError.value = ''
+  showInspectionForm.value = true
+}
+
+async function submitInspection() {
+  if (!window.confirm('确认提交检测录入？该操作会写入质量检测结果，请仅对演示电芯使用。')) return
+  inspectionSubmitting.value = true
+  inspectionMsg.value = ''
+  inspectionError.value = ''
+  try {
+    const body = {
+      cell_code: inspectionForm.value.cell_code.trim(),
+      actual_capacity: Number(inspectionForm.value.actual_capacity),
+      ocv1_voltage: Number(inspectionForm.value.ocv1_voltage),
+      ocv2_voltage: Number(inspectionForm.value.ocv2_voltage),
+      acir_value: Number(inspectionForm.value.acir_value),
+      calculated_k_val: Number(inspectionForm.value.calculated_k_val),
+    }
+    const res = await http.post('/inspections', body)
+    const grade = res?.result?.allocated_grade || res?.allocated_grade || ''
+    inspectionMsg.value = `录入成功${grade ? '，自动定档：' + grade : ''}`
+    if (body.cell_code === cellCode.value.trim()) await searchTrace()
+  } catch (error) {
+    inspectionError.value = error?.message || '检测录入失败'
+  } finally {
+    inspectionSubmitting.value = false
   }
 }
 
@@ -313,9 +384,63 @@ onBeforeUnmount(() => {
               </span>
               <span class="muted">{{ curveDetail.point_count }} 点</span>
             </div>
+
+            <div v-if="curveAnalysis?.analysis?.integral" class="integral-row">
+              <span>积分容量：</span>
+              <span>充电 {{ curveAnalysis.analysis.integral.charge_ah }} Ah</span>
+              <span>放电 {{ curveAnalysis.analysis.integral.discharge_ah }} Ah</span>
+              <span>净 {{ curveAnalysis.analysis.integral.net_ah }} Ah</span>
+            </div>
+
             <div ref="chartRef" class="curve-chart"></div>
           </div>
         </template>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>检测录入（演示）</h2>
+          <button class="btn small" @click="openInspectionForm">
+            {{ showInspectionForm ? '收起' : '打开表单' }}
+          </button>
+        </div>
+        <p class="muted">仅对演示电芯使用，可能改动质量基线；提交后自动定档。</p>
+        <p v-if="inspectionMsg" class="success-text">{{ inspectionMsg }}</p>
+        <p v-if="inspectionError" class="error-text" role="alert">{{ inspectionError }}</p>
+
+        <div v-if="showInspectionForm" class="form-panel">
+          <div class="form-grid">
+            <div class="field">
+              <label>电芯条码</label>
+              <input v-model="inspectionForm.cell_code" class="input" />
+            </div>
+            <div class="field">
+              <label>容量 (Ah)</label>
+              <input v-model.number="inspectionForm.actual_capacity" type="number" step="0.1" class="input" />
+            </div>
+            <div class="field">
+              <label>OCV1 (V)</label>
+              <input v-model.number="inspectionForm.ocv1_voltage" type="number" step="0.01" class="input" />
+            </div>
+            <div class="field">
+              <label>OCV2 (V)</label>
+              <input v-model.number="inspectionForm.ocv2_voltage" type="number" step="0.01" class="input" />
+            </div>
+            <div class="field">
+              <label>ACIR (mΩ)</label>
+              <input v-model.number="inspectionForm.acir_value" type="number" step="0.01" class="input" />
+            </div>
+            <div class="field">
+              <label>K 值 (mV/h)</label>
+              <input v-model.number="inspectionForm.calculated_k_val" type="number" step="0.01" class="input" />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button class="btn primary" :disabled="inspectionSubmitting" @click="submitInspection">
+              {{ inspectionSubmitting ? '提交中...' : '提交检测录入' }}
+            </button>
+          </div>
+        </div>
       </div>
     </template>
   </div>
@@ -379,6 +504,7 @@ onBeforeUnmount(() => {
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: #1d1d1f; border-color: #1d1d1f; color: #fff; font-weight: 600; }
 .btn.primary:hover:not(:disabled) { background: #333336; }
+.btn.small { height: 30px; padding: 0 12px; font-size: 12px; }
 
 .sample-hint {
   margin-top: 14px;
@@ -425,11 +551,11 @@ onBeforeUnmount(() => {
   color: #6e6e73;
   transition: all .2s;
 }
-.step.done { background: rgba(29, 29, 31, 0.08); color: #1d1d1f; }
+.step.done { background: rgba(16, 185, 129, 0.1); color: #10b981; }
 .step.current {
-  background: rgba(29, 29, 31, 0.12);
-  color: #1d1d1f;
-  box-shadow: inset 0 0 0 1px #1d1d1f;
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+  box-shadow: inset 0 0 0 1px #10b981;
   font-weight: 600;
 }
 .step-index {
@@ -441,12 +567,11 @@ onBeforeUnmount(() => {
   font-size: 12px; flex-shrink: 0;
 }
 .step.done .step-index, .step.current .step-index {
-  background: #1d1d1f;
+  background: #10b981;
   color: #ffffff;
 }
 .step-name { font-size: 12px; }
 
-/* 表格 */
 .table-wrap { overflow-x: auto; border: 1px solid #e5e5ea; border-radius: 12px; }
 table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13.5px; }
 th {
@@ -498,12 +623,21 @@ tbody tr:hover td { background: #fbfbfd; }
   transition: all .15s;
 }
 .curve-item:hover { border-color: #1d1d1f; }
-.curve-item.active { border-color: #1d1d1f; background: rgba(29, 29, 31, 0.08); color: #1d1d1f; }
+.curve-item.active { border-color: #1d1d1f; background: #f5f5f7; color: #1d1d1f; font-weight: 600; }
 .curve-process { font-weight: 600; }
 .curve-step { font-family: Consolas, monospace; }
 
 .curve-detail { border-top: 1px solid #e5e5ea; padding-top: 20px; }
 .curve-meta { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; flex-wrap: wrap; }
+.integral-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: -8px 0 16px;
+  font-size: 13px;
+  color: #6e6e73;
+  font-variant-numeric: tabular-nums;
+}
 .curve-chart { width: 100%; height: 420px; }
 
 .empty-cell { text-align: center; color: #6e6e73; padding: 40px; }
@@ -525,9 +659,23 @@ tbody tr:hover td { background: #fbfbfd; }
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .error-text { color: #dc2626; margin: 0; }
+.success-text { color: #10b981; margin: 0 0 8px; }
+
+.form-panel {
+  background: #f9f9fb;
+  border: 1px solid #e5e5ea;
+  border-radius: 14px;
+  padding: 20px 22px;
+  margin-top: 16px;
+}
+.form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { font-size: 12px; color: #6e6e73; }
+.form-actions { display: flex; gap: 10px; margin-top: 18px; }
 
 @media (max-width: 960px) {
   .info-grid { grid-template-columns: 1fr 1fr; }
   .lifecycle { flex-wrap: wrap; }
+  .form-grid { grid-template-columns: 1fr 1fr; }
 }
 </style>
